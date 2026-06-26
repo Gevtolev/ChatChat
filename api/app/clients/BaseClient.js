@@ -3,10 +3,12 @@ const fetch = require('node-fetch');
 const { logger } = require('@librechat/data-schemas');
 const {
   countTokens,
+  checkAccess,
   checkBalance,
   getBalanceConfig,
   buildMessageFiles,
   extractFileContext,
+  memoryInstructions,
   encodeAndFormatAudios,
   encodeAndFormatVideos,
   encodeAndFormatDocuments,
@@ -16,10 +18,12 @@ const {
   FileSources,
   ContentTypes,
   excludedKeys,
+  Permissions,
   EModelEndpoint,
   mergeFileConfig,
   isParamEndpoint,
   isAgentsEndpoint,
+  PermissionTypes,
   isEphemeralAgentId,
   supportsBalanceCheck,
   isBedrockDocumentType,
@@ -336,6 +340,49 @@ class BaseClient {
     return payload;
   }
 
+  /**
+   * Returns the memory config if memory injection is allowed for this request, null otherwise.
+   * All of the following must hold: memory config present and not disabled; user not opted out;
+   * not a temporary chat; user has MEMORIES.USE permission.
+   * @returns {Promise<object|null>}
+   */
+  async memoryEnabled() {
+    const req = this.options?.req;
+    if (!req) return null;
+    if (req.body?.isTemporary) return null;
+    if (req.user?.personalization?.memories === false) return null;
+    const memoryConfig = req.config?.memory;
+    if (!memoryConfig || memoryConfig.disabled === true) return null;
+    const hasAccess = await checkAccess({
+      user: req.user,
+      permissionType: PermissionTypes.MEMORIES,
+      permissions: [Permissions.USE],
+      getRoleByName: db.getRoleByName,
+    });
+    if (!hasAccess) return null;
+    return memoryConfig;
+  }
+
+  /**
+   * Prepends a system message containing the user's stored memories to the payload,
+   * if memory injection is enabled and the user has memories. Returns payload unchanged otherwise.
+   * @param {Array} payload
+   * @returns {Promise<Array>}
+   */
+  async injectMemoryContext(payload) {
+    const memoryConfig = await this.memoryEnabled();
+    if (!memoryConfig) return payload;
+    try {
+      const { withoutKeys } = await db.getFormattedMemories({ userId: this.user });
+      if (!withoutKeys) return payload;
+      const content = `${memoryInstructions}\n\n# Existing memory about the user:\n${withoutKeys}`;
+      return this.addInstructions(payload, { role: 'system', content });
+    } catch (err) {
+      logger.error('[BaseClient] memory injection failed', err);
+      return payload;
+    }
+  }
+
   concatenateMessages(messages) {
     return messages.reduce((acc, message) => {
       const nameOrRole = message.name ?? message.role;
@@ -473,6 +520,8 @@ class BaseClient {
       this.getBuildMessagesOptions(opts),
       opts,
     );
+
+    payload = await this.injectMemoryContext(payload);
 
     if (tokenCountMap && tokenCountMap[userMessage.messageId]) {
       userMessage.tokenCount = tokenCountMap[userMessage.messageId];
