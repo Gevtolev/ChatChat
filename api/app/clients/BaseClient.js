@@ -9,10 +9,18 @@ const {
   buildMessageFiles,
   extractFileContext,
   memoryInstructions,
+  createMemoryProcessor,
+  isMemoryAgentEnabled,
   encodeAndFormatAudios,
   encodeAndFormatVideos,
   encodeAndFormatDocuments,
 } = require('@librechat/api');
+const {
+  getBufferString,
+  HumanMessage,
+  AIMessage,
+  SystemMessage,
+} = require('@librechat/agents/langchain/messages');
 const {
   Constants,
   FileSources,
@@ -383,6 +391,79 @@ class BaseClient {
     }
   }
 
+  /**
+   * Extracts memories from recent messages using the memory agent.
+   * Best-effort: catches and logs all errors without rethrowing.
+   * @param {Array<{role: string, content: string}>} messages
+   * @returns {Promise<void>}
+   */
+  async runMemory(messages) {
+    const memoryConfig = await this.memoryEnabled();
+    if (!memoryConfig || !isMemoryAgentEnabled(memoryConfig)) return;
+    try {
+      const agentCfg = memoryConfig.agent;
+      const llmConfig = {
+        provider: agentCfg.provider,
+        model: agentCfg.model,
+        ...(agentCfg.model_parameters ?? {}),
+      };
+      const config = {
+        validKeys: memoryConfig.validKeys,
+        instructions: agentCfg.instructions,
+        llmConfig,
+        tokenLimit: memoryConfig.tokenLimit,
+      };
+      const [, processMemory] = await createMemoryProcessor({
+        userId: this.user,
+        conversationId: `${this.conversationId}`,
+        messageId: `${this.responseMessageId}`,
+        config,
+        memoryMethods: {
+          setMemory: db.setMemory,
+          deleteMemory: db.deleteMemory,
+          getFormattedMemories: db.getFormattedMemories,
+        },
+        res: this.options.res,
+      });
+
+      const windowSize = memoryConfig.messageWindowSize ?? 5;
+      const recent = messages.slice(-windowSize);
+      const lcMessages = recent.map((m) => {
+        if (m.role === 'assistant') return new AIMessage(m.content);
+        if (m.role === 'system') return new SystemMessage(m.content);
+        return new HumanMessage(m.content);
+      });
+      const bufferString = getBufferString(lcMessages);
+      const bufferMessage = new HumanMessage(`# Current Chat:\n\n${bufferString}`);
+      return await processMemory([bufferMessage]);
+    } catch (err) {
+      logger.error('[BaseClient] memory extraction failed', err);
+    }
+  }
+
+  /**
+   * Races a memory extraction promise against a timeout.
+   * Resolves to undefined on timeout or error — never rejects.
+   * @param {Promise} memoryPromise
+   * @param {number} [timeoutMs=3000]
+   * @returns {Promise<void>}
+   */
+  async awaitMemoryWithTimeout(memoryPromise, timeoutMs = 3000) {
+    if (!memoryPromise) return;
+    let timeoutId;
+    try {
+      const timeout = new Promise((_, reject) => {
+        timeoutId = setTimeout(() => reject(new Error('Memory timeout')), timeoutMs);
+      });
+      return await Promise.race([memoryPromise, timeout]);
+    } catch (err) {
+      logger.warn('[BaseClient] memory extraction timed out/failed', err?.message);
+      return undefined;
+    } finally {
+      clearTimeout(timeoutId);
+    }
+  }
+
   concatenateMessages(messages) {
     return messages.reduce((acc, message) => {
       const nameOrRole = message.name ?? message.role;
@@ -618,6 +699,12 @@ class BaseClient {
     }
 
     const { completion, metadata } = await this.sendCompletion(payload, opts);
+    // fire-and-forget memory extraction (best-effort, bounded)
+    const memoryPromise = this.runMemory([
+      ...payload,
+      { role: 'assistant', content: typeof completion === 'string' ? completion : '' },
+    ]);
+    this.awaitMemoryWithTimeout(memoryPromise);
     if (this.abortController) {
       this.abortController.requestCompleted = true;
     }
