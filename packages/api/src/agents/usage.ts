@@ -503,6 +503,76 @@ export function resolveAgentTokenConfig({
   return fallback;
 }
 
+export function resolveRunUsageContext(aborted: boolean): 'abort' | 'message' {
+  return aborted ? 'abort' : 'message';
+}
+
+export function hasRecordedProviderUsage(
+  usage: Pick<UsageMetadata, 'input_tokens' | 'output_tokens'> | null | undefined,
+): boolean {
+  return usage != null && ((usage.input_tokens ?? 0) > 0 || (usage.output_tokens ?? 0) > 0);
+}
+
+const NON_PRIMARY_USAGE_TYPES: ReadonlySet<string> = new Set([
+  'summarization',
+  'subagent',
+  'sequential',
+]);
+
+export function hasRecordedPrimaryUsage(
+  collectedUsage: ReadonlyArray<UsageMetadata | null | undefined> | null | undefined,
+): boolean {
+  return (
+    collectedUsage?.some(
+      (usage) =>
+        usage != null &&
+        !NON_PRIMARY_USAGE_TYPES.has(usage.usage_type ?? '') &&
+        hasRecordedProviderUsage(usage),
+    ) === true
+  );
+}
+
+export interface FallbackTokenUsageParams {
+  usage?:
+    | (Pick<UsageMetadata, 'input_tokens' | 'output_tokens'> & { reasoning_tokens?: number })
+    | null;
+  collectedUsage?: ReadonlyArray<UsageMetadata | null | undefined> | null;
+  promptTokens?: number;
+  completionTokens?: number;
+  aborted?: boolean;
+  context?: string;
+  txMetadata: Omit<TxMetadata, 'context'>;
+}
+
+export async function recordFallbackTokenUsage(
+  deps: Pick<RecordUsageDeps, 'spendTokens'>,
+  {
+    usage,
+    collectedUsage,
+    promptTokens,
+    completionTokens,
+    aborted = false,
+    context = resolveRunUsageContext(aborted),
+    txMetadata,
+  }: FallbackTokenUsageParams,
+): Promise<void> {
+  if (hasRecordedPrimaryUsage(collectedUsage) || hasRecordedProviderUsage(usage)) {
+    return;
+  }
+  try {
+    await deps.spendTokens({ ...txMetadata, context }, { promptTokens, completionTokens });
+    const reasoningTokens = usage?.reasoning_tokens;
+    if (typeof reasoningTokens === 'number') {
+      await deps.spendTokens(
+        { ...txMetadata, context: 'reasoning' },
+        { completionTokens: reasoningTokens },
+      );
+    }
+  } catch (error) {
+    logger.error('[recordFallbackTokenUsage] Error recording token usage', error);
+  }
+}
+
 export interface RecordUsageParams {
   user: string;
   conversationId: string;

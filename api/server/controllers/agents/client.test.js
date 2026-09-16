@@ -2,6 +2,8 @@ const { Providers } = require('@librechat/agents');
 const { Constants, EModelEndpoint } = require('librechat-data-provider');
 const AgentClient = require('./client');
 
+const mockCreateRun = jest.fn();
+
 jest.mock('@librechat/agents', () => ({
   ...jest.requireActual('@librechat/agents'),
   createMetadataAggregator: () => ({
@@ -12,6 +14,7 @@ jest.mock('@librechat/agents', () => ({
 
 jest.mock('@librechat/api', () => ({
   ...jest.requireActual('@librechat/api'),
+  createRun: (...args) => mockCreateRun(...args),
   checkAccess: jest.fn(),
   countFormattedMessageTokens: jest.fn(() => 42),
   countTokens: jest.fn((text) => Math.ceil(String(text ?? '').length / 4)),
@@ -2617,6 +2620,111 @@ describe('AgentClient - titleConvo', () => {
         expect.any(Object),
       );
     });
+  });
+});
+
+describe('AgentClient - run billing ownership', () => {
+  const createClient = () => {
+    const client = new AgentClient({
+      req: {
+        user: { id: 'user-123' },
+        body: {},
+        config: { endpoints: { [EModelEndpoint.agents]: {} } },
+      },
+      res: {},
+      agent: {
+        id: 'agent-123',
+        endpoint: EModelEndpoint.openAI,
+        provider: EModelEndpoint.openAI,
+        model_parameters: { model: 'gpt-4' },
+        hide_sequential_outputs: false,
+      },
+      endpointTokenConfig: {},
+      eventHandlers: {},
+      contentParts: [],
+      collectedUsage: [{ input_tokens: 10, output_tokens: 5 }],
+      artifactPromises: [],
+    });
+    client.conversationId = 'conversation-123';
+    client.responseMessageId = 'response-123';
+    client.parentMessageId = 'parent-123';
+    client.recordCollectedUsage = jest.fn().mockResolvedValue();
+    return client;
+  };
+
+  const buildRun = (processStream) => ({
+    Graph: null,
+    processStream,
+    getCalibrationRatio: jest.fn(() => 0),
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('records stopped provider usage with abort context', async () => {
+    const client = createClient();
+    const abortController = new AbortController();
+    mockCreateRun.mockResolvedValue(
+      buildRun(
+        jest.fn(async () => {
+          abortController.abort();
+        }),
+      ),
+    );
+
+    await client.chatCompletion({ payload: [], abortController });
+
+    expect(mockCreateRun).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ context: 'abort' }),
+    );
+  });
+
+  it('records completed provider usage with message context', async () => {
+    const client = createClient();
+    mockCreateRun.mockResolvedValue(buildRun(jest.fn().mockResolvedValue()));
+
+    await client.chatCompletion({ payload: [], abortController: new AbortController() });
+
+    expect(mockCreateRun).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ context: 'message' }),
+    );
+  });
+
+  it('does not bill a provider failure before any usable output', async () => {
+    const client = createClient();
+    mockCreateRun.mockResolvedValue(
+      buildRun(jest.fn().mockRejectedValue(new Error('provider unavailable'))),
+    );
+
+    await client.chatCompletion({ payload: [], abortController: new AbortController() });
+
+    expect(mockCreateRun).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).not.toHaveBeenCalled();
+  });
+
+  it('bills a provider failure after usable output was produced', async () => {
+    const client = createClient();
+    mockCreateRun.mockResolvedValue(
+      buildRun(
+        jest.fn(async () => {
+          client.contentParts.push({ type: 'text', text: 'partial response' });
+          throw new Error('provider disconnected');
+        }),
+      ),
+    );
+
+    await client.chatCompletion({ payload: [], abortController: new AbortController() });
+
+    expect(mockCreateRun).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).toHaveBeenCalledTimes(1);
+    expect(client.recordCollectedUsage).toHaveBeenCalledWith(
+      expect.objectContaining({ context: 'message' }),
+    );
   });
 });
 

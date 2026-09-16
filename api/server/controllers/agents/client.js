@@ -21,6 +21,8 @@ const {
   applyContextToAgent,
   isMemoryAgentEnabled,
   recordCollectedUsage,
+  resolveRunUsageContext,
+  recordFallbackTokenUsage,
   buildRunErrorText,
   producedUsableOutput,
   GenerationJobManager,
@@ -954,9 +956,6 @@ class AgentClient extends BaseClient {
    *
    * Two reasons not to, and they are different:
    *
-   * `aborted` — the user pressed stop, and `abortMiddleware` bills the partial
-   * turn itself. Charging here as well would double-bill it.
-   *
    * `failedWithoutOutput` — the provider rejected the turn before producing
    * anything, so it cost us nothing and gave the user nothing. Billing it
    * charges them for our outage: two upstream 401s took 69,257 credits off one
@@ -964,16 +963,9 @@ class AgentClient extends BaseClient {
    * ours, not theirs. A turn that streamed real output and *then* failed did
    * consume capacity we pay for, and is deliberately still billable.
    *
-   * @param {boolean | undefined} wasAborted
    * @returns {boolean}
    */
-  shouldRecordUsage(wasAborted) {
-    if (wasAborted === true) {
-      logger.debug(
-        '[api/server/controllers/agents/client.js #chatCompletion] Skipping token spending - handled by abort middleware',
-      );
-      return false;
-    }
+  shouldRecordUsage() {
     if (this.failedWithoutOutput === true) {
       logger.warn(
         '[api/server/controllers/agents/client.js #chatCompletion] Not spending tokens - the run produced no output',
@@ -1370,11 +1362,9 @@ class AgentClient extends BaseClient {
           this.artifactPromises.push(...attachments);
         }
 
-        /** Skip token spending if aborted - the abort handler (abortMiddleware.js) handles it
-        This prevents double-spending when user aborts via `/api/agents/chat/abort` */
-        if (this.shouldRecordUsage(abortController?.signal?.aborted)) {
+        if (this.shouldRecordUsage()) {
           await this.recordCollectedUsage({
-            context: 'message',
+            context: resolveRunUsageContext(abortController?.signal?.aborted === true),
             balance: balanceConfig,
             transactions: transactionsConfig,
           });
@@ -1610,56 +1600,29 @@ class AgentClient extends BaseClient {
    * @param {string} [params.model]
    * @param {OpenAIUsageMetadata} [params.usage]
    * @param {AppConfig['balance']} [params.balance]
-   * @param {string} [params.context='message']
+   * @param {string} [params.context]
    * @returns {Promise<void>}
    */
-  async recordTokenUsage({
-    model,
-    usage,
-    balance,
-    promptTokens,
-    completionTokens,
-    context = 'message',
-  }) {
-    try {
-      await db.spendTokens(
-        {
+  async recordTokenUsage({ model, usage, balance, promptTokens, completionTokens, context }) {
+    await recordFallbackTokenUsage(
+      { spendTokens: db.spendTokens },
+      {
+        usage,
+        context,
+        collectedUsage: this.collectedUsage,
+        aborted: this.abortController?.signal?.aborted === true,
+        promptTokens,
+        completionTokens,
+        txMetadata: {
           model,
-          context,
           balance,
           messageId: this.responseMessageId,
           conversationId: this.conversationId,
           user: this.user ?? this.options.req.user?.id,
           endpointTokenConfig: this.options.endpointTokenConfig,
         },
-        { promptTokens, completionTokens },
-      );
-
-      if (
-        usage &&
-        typeof usage === 'object' &&
-        'reasoning_tokens' in usage &&
-        typeof usage.reasoning_tokens === 'number'
-      ) {
-        await db.spendTokens(
-          {
-            model,
-            balance,
-            context: 'reasoning',
-            messageId: this.responseMessageId,
-            conversationId: this.conversationId,
-            user: this.user ?? this.options.req.user?.id,
-            endpointTokenConfig: this.options.endpointTokenConfig,
-          },
-          { completionTokens: usage.reasoning_tokens },
-        );
-      }
-    } catch (error) {
-      logger.error(
-        '[api/server/controllers/agents/client.js #recordTokenUsage] Error recording token usage',
-        error,
-      );
-    }
+      },
+    );
   }
 
   /** Anthropic Claude models use a distinct BPE tokenizer; all others default to o200k_base. */
