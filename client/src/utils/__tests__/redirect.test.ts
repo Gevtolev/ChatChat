@@ -34,6 +34,12 @@ describe('isSafeRedirect', () => {
     expect(isSafeRedirect('evil.com')).toBe(false);
   });
 
+  it('rejects backslash-based redirects', () => {
+    expect(isSafeRedirect('/\\evil.com')).toBe(false);
+    expect(isSafeRedirect('\\\\evil.com')).toBe(false);
+    expect(isSafeRedirect('/c/new\\x')).toBe(false);
+  });
+
   it('rejects an empty string', () => {
     expect(isSafeRedirect('')).toBe(false);
   });
@@ -101,6 +107,13 @@ describe('getPostLoginRedirect', () => {
   it('rejects a protocol-relative URL from params', () => {
     const params = new URLSearchParams('redirect_to=%2F%2Fevil.com');
     expect(getPostLoginRedirect(params)).toBeNull();
+  });
+
+  it('rejects encoded backslash URLs from params and session storage', () => {
+    expect(getPostLoginRedirect(new URLSearchParams('redirect_to=%2F%5Cevil.com'))).toBeNull();
+
+    sessionStorage.setItem(SESSION_KEY, '/\\evil.com');
+    expect(getPostLoginRedirect(new URLSearchParams())).toBeNull();
   });
 
   it('rejects an absolute URL from sessionStorage', () => {
