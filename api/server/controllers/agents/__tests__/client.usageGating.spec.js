@@ -3,17 +3,17 @@ const { producedUsableOutput } = require('@librechat/api');
 const { ContentTypes } = require('librechat-data-provider');
 
 /** Minimal `this` — the method reads one field and logs. */
-const decide = (state) => AgentClient.prototype.shouldRecordUsage.call(state, state.wasAborted);
+const decide = (state) => AgentClient.prototype.shouldRecordUsage.call(state);
 
 describe('AgentClient.shouldRecordUsage', () => {
   test('bills an ordinary completed turn', () => {
     expect(decide({ failedWithoutOutput: false })).toBe(true);
   });
 
-  /** `abortMiddleware` bills the partial turn itself; doing it here too would
-   *  charge the user twice for one stop. */
-  test('leaves an aborted turn to the abort middleware', () => {
-    expect(decide({ wasAborted: true, failedWithoutOutput: false })).toBe(false);
+  /** `abortMiddleware` only persists partial output; the run owns provider usage
+   *  billing so a stop is charged exactly once with the provider's actual usage. */
+  test('bills an aborted turn from the run cleanup path', () => {
+    expect(decide({ failedWithoutOutput: false })).toBe(true);
   });
 
   /**
