@@ -53,6 +53,7 @@ function resolveRequestOrigin(req) {
 router.post(
   '/login/local',
   middleware.logHeaders,
+  middleware.requireSameOrigin,
   middleware.loginLimiter,
   middleware.checkBan,
   middleware.requireLocalAuth,

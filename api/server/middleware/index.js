@@ -4,6 +4,7 @@ const validateRegistration = require('./validateRegistration');
 const buildEndpointOption = require('./buildEndpointOption');
 const validateMessageReq = require('./validateMessageReq');
 const checkDomainAllowed = require('./checkDomainAllowed');
+const requireSameOrigin = require('./requireSameOrigin');
 const requireLocalAuth = require('./requireLocalAuth');
 const canDeleteAccount = require('./canDeleteAccount');
 const accessResources = require('./accessResources');
@@ -39,6 +40,7 @@ module.exports = {
   setTwoFactorTempUser,
   checkInviteUser,
   requireLocalAuth,
+  requireSameOrigin,
   canDeleteAccount,
   configMiddleware,
   checkDomainAllowed,

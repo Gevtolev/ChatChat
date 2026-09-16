@@ -52,7 +52,6 @@ router.get(
   '/google/callback',
   passport.authenticate('google', {
     failureRedirect: `${domains.client}/oauth/error`,
-    failureMessage: true,
     session: false,
     scope: ['openid', 'profile', 'email'],
   }),
@@ -76,7 +75,6 @@ router.get(
   '/github/callback',
   passport.authenticate('github', {
     failureRedirect: `${domains.client}/oauth/error`,
-    failureMessage: true,
     session: false,
     scope: ['user:email', 'read:user'],
   }),
