@@ -44,8 +44,9 @@ jest.mock('~/utils', () => ({
   clearAllDrafts: jest.fn(),
 }));
 
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 import { useRecoilValue } from 'recoil';
+import { Constants } from 'librechat-data-provider';
 import { useChatFormContext } from '~/Providers';
 import { useGetFiles } from '~/data-provider';
 import { getDraft, setDraft } from '~/utils';
@@ -54,6 +55,7 @@ import { useAutoSave } from '~/hooks';
 
 const mockGetDraft = getDraft as jest.Mock;
 const mockSetDraft = setDraft as jest.Mock;
+const mockSetValue = jest.fn();
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -62,7 +64,8 @@ beforeEach(() => {
     if (atom === store.saveDrafts) return true;
     return undefined;
   });
-  (useChatFormContext as jest.Mock).mockReturnValue({ setValue: jest.fn() });
+  mockSetValue.mockReset();
+  (useChatFormContext as jest.Mock).mockReturnValue({ setValue: mockSetValue });
   (useGetFiles as jest.Mock).mockReturnValue({ data: [] });
   mockGetDraft.mockReturnValue('');
 });
@@ -94,5 +97,80 @@ describe('useAutoSave — debounced draft write reflects value at flush time', (
 
     expect(mockSetDraft).toHaveBeenCalledWith({ id: 'convo-1', value: '' });
     expect(mockSetDraft).not.toHaveBeenCalledWith({ id: 'convo-1', value: 'hello' });
+  });
+});
+
+describe('useAutoSave — draft key changes while typing', () => {
+  const actualUtils = jest.requireActual('~/utils');
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    localStorage.clear();
+    mockGetDraft.mockImplementation(actualUtils.getDraft);
+    mockSetDraft.mockImplementation(actualUtils.setDraft);
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    mockGetDraft.mockReset();
+    mockSetDraft.mockReset();
+  });
+
+  it('keeps keystrokes still inside the debounce window when a run finishes', () => {
+    const textArea = document.createElement('textarea');
+    const textAreaRef = { current: textArea };
+    const { rerender } = renderHook(
+      ({ isSubmitting }: { isSubmitting: boolean }) =>
+        useAutoSave({
+          isSubmitting,
+          conversationId: 'convo-1',
+          textAreaRef,
+          files: new Map(),
+          setFiles: jest.fn(),
+        }),
+      { initialProps: { isSubmitting: true } },
+    );
+
+    act(() => {
+      textArea.value = 'my follow up';
+      textArea.dispatchEvent(new Event('input', { bubbles: true }));
+      jest.advanceTimersByTime(50);
+    });
+
+    act(() => {
+      textArea.value = 'my follow up question';
+      textArea.dispatchEvent(new Event('input', { bubbles: true }));
+      rerender({ isSubmitting: false });
+    });
+
+    expect(mockSetValue).toHaveBeenLastCalledWith('text', 'my follow up question');
+    expect(actualUtils.getDraft('convo-1')).toBe('my follow up question');
+  });
+
+  it('does not restore text cleared for submission during a key change', () => {
+    const textArea = document.createElement('textarea');
+    const textAreaRef = { current: textArea };
+    const { rerender } = renderHook(
+      ({ isSubmitting }: { isSubmitting: boolean }) =>
+        useAutoSave({
+          isSubmitting,
+          conversationId: 'convo-1',
+          textAreaRef,
+          files: new Map(),
+          setFiles: jest.fn(),
+        }),
+      { initialProps: { isSubmitting: false } },
+    );
+
+    act(() => {
+      textArea.value = 'sent message';
+      textArea.dispatchEvent(new Event('input', { bubbles: true }));
+      textArea.value = '';
+      rerender({ isSubmitting: true });
+    });
+
+    expect(mockSetValue).toHaveBeenLastCalledWith('text', '');
+    expect(actualUtils.getDraft('convo-1')).toBe('');
+    expect(actualUtils.getDraft(Constants.PENDING_CONVO)).toBe('');
   });
 });

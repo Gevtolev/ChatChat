@@ -140,8 +140,8 @@ export const useAutoSave = ({
       if (textArea) {
         textArea.removeEventListener('input', eventListener);
       }
-      handleInputFast.cancel();
-      handleInputSlow.cancel();
+      handleInputFast.flush();
+      handleInputSlow.flush();
     };
   }, [conversationId, saveDrafts, textAreaRef]);
 
