@@ -1,11 +1,73 @@
-import { Constants } from 'librechat-data-provider';
+import { Constants, ContentTypes } from 'librechat-data-provider';
 import type { EventSubmission, TMessage } from 'librechat-data-provider';
 import {
   buildCreatedInitialResponse,
+  createErrorMessage,
   getExistingConversationAbortMessages,
   isInitialNewConversationSubmission,
   mergeRegenerateFinalMessages,
 } from '~/hooks/SSE/useEventHandlers';
+
+describe('createErrorMessage', () => {
+  it('keeps streamed content and its message identity when the turn fails', () => {
+    const userMessage = {
+      messageId: 'user-1',
+      conversationId: 'conversation-1',
+      isCreatedByUser: true,
+      text: 'Hello',
+      sender: 'User',
+    } as TMessage;
+    const streamedResponse = {
+      messageId: 'assistant-stream',
+      parentMessageId: userMessage.messageId,
+      conversationId: 'conversation-1',
+      isCreatedByUser: false,
+      sender: 'Assistant',
+      model: 'model-1',
+      text: '',
+      content: [
+        { type: ContentTypes.TEXT, text: 'Partial answer' },
+        { type: ContentTypes.TEXT, text: { value: '' } },
+      ],
+    } as TMessage;
+    const submission = {
+      messages: [],
+      userMessage,
+      initialResponse: {
+        messageId: 'assistant-placeholder',
+        parentMessageId: userMessage.messageId,
+        conversationId: 'conversation-1',
+        isCreatedByUser: false,
+        sender: 'Assistant',
+        text: '',
+      },
+    } as EventSubmission;
+
+    const result = createErrorMessage({
+      errorMetadata: {
+        messageId: 'server-error',
+        conversationId: 'conversation-1',
+        sender: 'System',
+        text: 'Connection lost',
+        metadata: { error: 'transport' },
+      },
+      getMessages: () => [userMessage, streamedResponse],
+      submission,
+    });
+
+    expect(result).toMatchObject({
+      messageId: 'assistant-stream',
+      sender: 'Assistant',
+      model: 'model-1',
+      metadata: { error: 'transport' },
+    });
+    expect(result.content).toEqual([
+      { type: ContentTypes.TEXT, text: 'Partial answer' },
+      { type: ContentTypes.TEXT, text: { value: '' } },
+      { type: ContentTypes.ERROR, error: 'Connection lost' },
+    ]);
+  });
+});
 
 describe('buildCreatedInitialResponse', () => {
   const userMessage = {

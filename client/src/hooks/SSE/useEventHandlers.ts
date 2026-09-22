@@ -166,7 +166,7 @@ export type EventHandlerParams = {
   setShowStopButton: SetterOrUpdater<boolean>;
 };
 
-const createErrorMessage = ({
+export const createErrorMessage = ({
   errorMetadata,
   getMessages,
   submission,
@@ -185,23 +185,20 @@ const createErrorMessage = ({
     (errorMetadata?.text || text || (error as Error | undefined)?.message) ??
     'Error cancelling request';
   const latestContent = latestMessage?.content ?? [];
-  let isValidContentPart = false;
-  if (latestContent.length > 0) {
-    const latestContentPart = latestContent[latestContent.length - 1];
-    if (latestContentPart != null) {
-      const latestPartValue = latestContentPart[latestContentPart.type ?? ''];
-      isValidContentPart =
-        latestContentPart.type !== ContentTypes.TEXT ||
-        (latestContentPart.type === ContentTypes.TEXT && typeof latestPartValue === 'string')
-          ? true
-          : latestPartValue?.value !== '';
+  const hasStreamedContent = latestContent.some((part) => {
+    if (!part?.type) {
+      return false;
     }
-  }
+    if (part.type !== ContentTypes.TEXT && part.type !== ContentTypes.THINK) {
+      return true;
+    }
+    const value = part[part.type];
+    return typeof value === 'string' ? value.length > 0 : (value?.value?.length ?? 0) > 0;
+  });
   if (
     latestMessage?.conversationId &&
     latestMessage?.messageId &&
-    latestContent &&
-    isValidContentPart
+    hasStreamedContent
   ) {
     const content = [...latestContent];
     content.push({
@@ -210,7 +207,9 @@ const createErrorMessage = ({
     });
     errorMessage = {
       ...latestMessage,
-      ...errorMetadata,
+      ...(errorMetadata?.metadata != null
+        ? { metadata: { ...latestMessage.metadata, ...errorMetadata.metadata } }
+        : {}),
       error: undefined,
       text: '',
       content,
@@ -958,7 +957,11 @@ export default function useEventHandlers({
       const receivedConvoId = data.conversationId ?? '';
       if (!conversationId && !receivedConvoId) {
         const convoId = `_${v4()}`;
-        const errorResponse = parseErrorResponse(data);
+        const errorResponse = createErrorMessage({
+          errorMetadata: parseErrorResponse(data),
+          getMessages,
+          submission,
+        });
         setErrorMessages(convoId, errorResponse);
         if (newConversation) {
           newConversation({
@@ -969,17 +972,25 @@ export default function useEventHandlers({
         setIsSubmitting(false);
         return;
       } else if (!receivedConvoId) {
-        const errorResponse = parseErrorResponse(data);
+        const errorResponse = createErrorMessage({
+          errorMetadata: parseErrorResponse(data),
+          getMessages,
+          submission,
+        });
         setErrorMessages(conversationId, errorResponse);
         setIsSubmitting(false);
         return;
       }
 
-      const errorResponse = tMessageSchema.parse({
-        ...data,
-        error: true,
-        parentMessageId: userMessage.messageId,
-      }) as TMessage;
+      const errorResponse = createErrorMessage({
+        errorMetadata: tMessageSchema.parse({
+          ...data,
+          error: true,
+          parentMessageId: userMessage.messageId,
+        }) as TMessage,
+        getMessages,
+        submission,
+      });
 
       setErrorMessages(receivedConvoId, errorResponse);
       if (receivedConvoId && paramId === Constants.NEW_CONVO && newConversation) {
