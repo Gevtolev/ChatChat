@@ -13,6 +13,15 @@ const jwtLogin = () =>
     async (payload, done) => {
       try {
         const user = await getUserById(payload?.id, '-password -__v -totpSecret -backupCodes');
+        if (
+          user?.provider === 'anonymous' &&
+          (!user.guestExpiresAt ||
+            new Date(user.guestExpiresAt) <= new Date() ||
+            user.guestClaimedBy ||
+            user.guestCleanupStartedAt)
+        ) {
+          return done(null, false);
+        }
         if (user) {
           user.id = user._id.toString();
           if (!user.role) {

@@ -72,6 +72,9 @@ function buildSharedPayload() {
     serverDomain: process.env.DOMAIN_SERVER || 'http://localhost:3080',
     emailLoginEnabled,
     registrationEnabled: isEnabled(process.env.ALLOW_REGISTRATION),
+    anonymousAccessEnabled:
+      process.env.ALLOW_ANONYMOUS_ACCESS === undefined ||
+      isEnabled(process.env.ALLOW_ANONYMOUS_ACCESS),
     socialLoginEnabled: isEnabled(process.env.ALLOW_SOCIAL_LOGIN),
     emailEnabled:
       (!!process.env.EMAIL_SERVICE || !!process.env.EMAIL_HOST) &&

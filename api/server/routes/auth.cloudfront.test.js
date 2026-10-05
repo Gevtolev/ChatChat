@@ -3,6 +3,10 @@ const request = require('supertest');
 
 const mockForceRefreshCloudFrontAuthCookies = jest.fn();
 
+jest.mock('~/server/controllers/auth/AnonymousController', () => ({
+  anonymousController: (_req, res) => res.sendStatus(200),
+}));
+
 jest.mock('@librechat/api', () => ({
   createSetBalanceConfig: jest.fn(() => (req, res, next) => next()),
   forceRefreshCloudFrontAuthCookies: (...args) => mockForceRefreshCloudFrontAuthCookies(...args),

@@ -577,6 +577,7 @@ class BaseClient {
       {
         userId: this.user,
         modelId: this.modelOptions?.model ?? this.model,
+        isGuest: this.options.req?.user?.provider === 'anonymous',
         /** Lets the gate refuse a call the balance cannot cover. Spending
          *  clamps at zero, so without this a user one credit from empty could
          *  start a request costing millions and we would absorb it. */

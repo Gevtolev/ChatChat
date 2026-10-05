@@ -123,6 +123,20 @@ const userSchema = new Schema<IUser>(
       type: Date,
       expires: 604800, // 7 days in seconds
     },
+    guestExpiresAt: {
+      type: Date,
+    },
+    guestClaimedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+    },
+    guestCleanupStartedAt: {
+      type: Date,
+    },
+    guestActiveRequests: {
+      type: [String],
+      default: [],
+    },
     termsAccepted: {
       type: Boolean,
       default: false,
@@ -168,6 +182,7 @@ const userSchema = new Schema<IUser>(
 
 userSchema.index({ email: 1, tenantId: 1 }, { unique: true });
 userSchema.index({ role: 1, tenantId: 1 });
+userSchema.index({ provider: 1, role: 1, guestExpiresAt: 1 });
 userSchema.index({ idOnTheSource: 1, openidIssuer: 1, tenantId: 1 });
 
 const oAuthIdFields = [

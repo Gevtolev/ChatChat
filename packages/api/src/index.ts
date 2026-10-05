@@ -13,6 +13,7 @@ export * from './admin';
 export * from './cdn';
 /* Auth */
 export * from './auth';
+export * from './guests';
 /* API Keys */
 export * from './apiKeys';
 /* MCP */

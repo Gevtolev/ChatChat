@@ -2,7 +2,7 @@ import { useEffect, useCallback, useRef } from 'react';
 import { useRecoilValue } from 'recoil';
 import { useSearchParams } from 'react-router-dom';
 import { QueryClient, useQueryClient } from '@tanstack/react-query';
-import { QueryKeys, EModelEndpoint, PermissionBits } from 'librechat-data-provider';
+import { QueryKeys, EModelEndpoint, PermissionBits, SystemRoles } from 'librechat-data-provider';
 import type {
   AgentListResponse,
   TEndpointsConfig,
@@ -50,6 +50,8 @@ export default function useQueryParams({
 }: {
   textAreaRef: React.RefObject<HTMLTextAreaElement>;
 }) {
+  const { user, isAuthenticated } = useAuthContext();
+  const isGuest = user?.role === SystemRoles.GUEST;
   const maxAttempts = 50;
   const attemptsRef = useRef(0);
   const MAX_SETTINGS_WAIT_MS = 3000;
@@ -72,7 +74,7 @@ export default function useQueryParams({
   const { conversation, newConversation } = useChatContext();
 
   const urlAgentId = searchParams.get('agent_id') || '';
-  const { data: urlAgent } = useGetAgentByIdQuery(urlAgentId);
+  const { data: urlAgent } = useGetAgentByIdQuery(urlAgentId, { enabled: !isGuest });
 
   const getPreservedSearchParams = useCallback(() => {
     const preservedParams = new URLSearchParams();
@@ -255,7 +257,7 @@ export default function useQueryParams({
       delete queryParams.q;
       delete queryParams.submit;
       delete queryParams[PROJECT_ID_SEARCH_PARAM];
-      const validSettings = processValidSettings(queryParams);
+      const validSettings = isGuest ? ({} as TPreset) : processValidSettings(queryParams);
 
       return { decodedPrompt, validSettings, shouldAutoSubmit };
     };
@@ -361,6 +363,7 @@ export default function useQueryParams({
     searchParams,
     methods,
     textAreaRef,
+    isGuest,
     newQueryConvo,
     newConversation,
     submitMessage,
@@ -398,8 +401,7 @@ export default function useQueryParams({
     }
   }, [conversation, processSubmission, areSettingsApplied]);
 
-  const { isAuthenticated } = useAuthContext();
-  const agentsMap = useAgentsMap({ isAuthenticated });
+  const agentsMap = useAgentsMap({ isAuthenticated: isAuthenticated && !isGuest });
   useEffect(() => {
     if (urlAgent) {
       injectAgentIntoAgentsMap(queryClient, urlAgent);

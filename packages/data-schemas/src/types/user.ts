@@ -47,6 +47,10 @@ export interface IUser extends Document {
     refreshToken: string;
   }>;
   expiresAt?: Date;
+  guestExpiresAt?: Date;
+  guestClaimedBy?: Types.ObjectId;
+  guestCleanupStartedAt?: Date;
+  guestActiveRequests?: string[];
   termsAccepted?: boolean;
   personalization?: {
     memories?: boolean;

@@ -20,12 +20,14 @@ import {
 } from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { ReactNode } from 'react';
+import type { AxiosError } from 'axios';
 import {
   useGetRole,
   useGetUserQuery,
   useLoginUserMutation,
   useLogoutUserMutation,
   useRefreshTokenMutation,
+  useAnonymousLoginMutation,
   useGetStartupConfig,
 } from '~/data-provider';
 import { TAuthConfig, TUserContext, TAuthContext, TResError } from '~/common';
@@ -55,10 +57,11 @@ const AuthContextProvider = ({
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const setQueriesEnabled = useSetRecoilState<boolean>(store.queriesEnabled);
 
+  const isGuest = user?.role === SystemRoles.GUEST;
   const userRoleName = user?.role ?? '';
   const isCustomRole = isAuthenticated && !!user?.role && !isSystemRoleName(user.role);
 
-  const { data: userRole = null } = useGetRole(SystemRoles.USER, {
+  const { data: userRole = null } = useGetRole(isGuest ? SystemRoles.GUEST : SystemRoles.USER, {
     enabled: !!(isAuthenticated && (user?.role ?? '')),
   });
   const { data: adminRole = null } = useGetRole(SystemRoles.ADMIN, {
@@ -69,7 +72,7 @@ const AuthContextProvider = ({
   });
 
   const navigate = useNavigate();
-  const { isLoading: isStartupConfigLoading } = useGetStartupConfig();
+  const { data: startupConfig, isLoading: isStartupConfigLoading } = useGetStartupConfig();
   const setUserContext = useMemo(
     () =>
       debounce((userContext: TUserContext) => {
@@ -83,7 +86,10 @@ const AuthContextProvider = ({
         }
 
         const searchParams = new URLSearchParams(window.location.search);
-        const postLoginRedirect = getPostLoginRedirect(searchParams);
+        const guestLoginPage =
+          user?.role === SystemRoles.GUEST &&
+          /(?:^|\/)login(?:\/|$)/.test(window.location.pathname);
+        const postLoginRedirect = guestLoginPage ? null : getPostLoginRedirect(searchParams);
 
         const logoutRedirect = logoutRedirectRef.current;
         logoutRedirectRef.current = undefined;
@@ -111,7 +117,14 @@ const AuthContextProvider = ({
         return;
       }
       setError(undefined);
-      setUserContext({ token, isAuthenticated: true, user, redirect: '/c/new' });
+      const guestConversation = isGuest ? sessionStorage.getItem(SESSION_KEY) : null;
+      setUserContext({
+        token,
+        isAuthenticated: true,
+        user,
+        redirect:
+          guestConversation && isSafeRedirect(guestConversation) ? guestConversation : '/c/new',
+      });
     },
     onError: (error: TResError | unknown) => {
       const resError = error as TResError;
@@ -158,6 +171,7 @@ const AuthContextProvider = ({
     },
   });
   const refreshToken = useRefreshTokenMutation();
+  const anonymousLogin = useAnonymousLoginMutation();
 
   const logout = useCallback(
     (redirect?: string) => {
@@ -183,51 +197,89 @@ const AuthContextProvider = ({
     if (isExternalRedirectRef.current) {
       return;
     }
-    /** No session means no access: chatting requires an account. */
-    const redirectToLogin = () => {
-      navigate(buildLoginRedirectUrl());
+    const baseUrl = apiBaseUrl();
+    const rawPath = window.location.pathname;
+    const currentPath =
+      baseUrl && (rawPath === baseUrl || rawPath.startsWith(baseUrl + '/'))
+        ? rawPath.slice(baseUrl.length) || '/'
+        : rawPath;
+    const isChatEntry =
+      currentPath === '/' || currentPath === '/c' || currentPath.startsWith('/c/');
+    const redirectToLogin = () => navigate(buildLoginRedirectUrl());
+    const restoreSession = (
+      data: Pick<t.TLoginResponse, 'user' | 'token'> | undefined,
+    ): boolean => {
+      const { user, token = '' } = data ?? {};
+      if (!token) {
+        return false;
+      }
+      if (user?.role === SystemRoles.GUEST && !isChatEntry) {
+        setUserContext({ user, token, isAuthenticated: true });
+        return true;
+      }
+      const storedRedirect = sessionStorage.getItem(SESSION_KEY);
+      sessionStorage.removeItem(SESSION_KEY);
+      const currentUrl = `${currentPath}${window.location.search}`;
+      const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
+      const redirect =
+        storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
+      setUserContext({ user, token, isAuthenticated: true, redirect });
+      return true;
+    };
+    const establishGuest = async () => {
+      if (startupConfig?.anonymousAccessEnabled !== true || !isChatEntry) {
+        redirectToLogin();
+        return;
+      }
+      const bootstrap = async () => {
+        try {
+          const restored = await refreshToken.mutateAsync(undefined);
+          if (isExternalRedirectRef.current || restoreSession(restored)) {
+            return;
+          }
+        } catch (refreshError) {
+          if ((refreshError as AxiosError)?.response?.status !== 401) {
+            redirectToLogin();
+            return;
+          }
+        }
+        if (isExternalRedirectRef.current) {
+          return;
+        }
+        const data = await anonymousLogin.mutateAsync(undefined);
+        restoreSession(data);
+      };
+      try {
+        if (navigator.locks) {
+          await navigator.locks.request('guest-session-bootstrap', bootstrap);
+        } else {
+          await bootstrap();
+        }
+      } catch (bootstrapError) {
+        doSetError((bootstrapError as Error).message);
+        redirectToLogin();
+      }
     };
     refreshToken.mutate(undefined, {
       onSuccess: (data: t.TRefreshTokenResponse | undefined) => {
-        if (isExternalRedirectRef.current) {
+        if (isExternalRedirectRef.current || restoreSession(data)) {
           return;
         }
-        const { user, token = '' } = data ?? {};
-        if (token) {
-          const storedRedirect = sessionStorage.getItem(SESSION_KEY);
-          sessionStorage.removeItem(SESSION_KEY);
-          const baseUrl = apiBaseUrl();
-          const rawPath = window.location.pathname;
-          const strippedPath =
-            baseUrl && (rawPath === baseUrl || rawPath.startsWith(baseUrl + '/'))
-              ? rawPath.slice(baseUrl.length) || '/'
-              : rawPath;
-          const currentUrl = `${strippedPath}${window.location.search}`;
-          const fallbackRedirect = isSafeRedirect(currentUrl) ? currentUrl : '/c/new';
-          const redirect =
-            storedRedirect && isSafeRedirect(storedRedirect) ? storedRedirect : fallbackRedirect;
-          setUserContext({ user, token, isAuthenticated: true, redirect });
-          return;
-        }
-        console.log('Token is not present. User is not authenticated.');
-        if (authConfig?.test === true) {
-          return;
-        }
-        redirectToLogin();
+        void establishGuest();
       },
-      onError: (error) => {
+      onError: (refreshError) => {
         if (isExternalRedirectRef.current) {
           return;
         }
-        console.log('refreshToken mutation error:', error);
-        if (authConfig?.test === true) {
+        if ((refreshError as AxiosError)?.response?.status === 401) {
+          void establishGuest();
           return;
         }
         redirectToLogin();
       },
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- deps are stable at mount; adding refreshToken causes infinite re-fire
-  }, []);
+  }, [startupConfig?.anonymousAccessEnabled]);
 
   useEffect(() => {
     if (isExternalRedirectRef.current) {
@@ -255,10 +307,7 @@ const AuthContextProvider = ({
       if (hasFiredInitialSilentRefreshRef.current) {
         return;
       }
-      /** Kept after the anonymous bootstrap was removed: the effect still
-       *  depends on `isStartupConfigLoading`, so without the wait it would fire
-       *  against a half-loaded cache, and without the guard above the two would
-       *  still loop. They are a pair — removing either brings the loop back. */
+      /** Wait for the public guest-access setting before the initial refresh. */
       if (isStartupConfigLoading) {
         return;
       }
@@ -308,6 +357,7 @@ const AuthContextProvider = ({
       roles: {
         [SystemRoles.USER]: userRole,
         [SystemRoles.ADMIN]: adminRole,
+        ...(isGuest ? { [SystemRoles.GUEST]: userRole } : {}),
         ...(isCustomRole && customRole ? { [userRoleName]: customRole } : {}),
       },
       isAuthenticated,
@@ -320,6 +370,7 @@ const AuthContextProvider = ({
       token,
       userRole,
       adminRole,
+      isGuest,
       isCustomRole,
       userRoleName,
       customRole,

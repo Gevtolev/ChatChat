@@ -96,6 +96,34 @@ async function expectDenied(promise: Promise<unknown>, expectedCode: string): Pr
 }
 
 describe('checkBillingAccess — model tier gating', () => {
+  test('anonymous users remain cheap-only with the testing bypass enabled', async () => {
+    const userId = new mongoose.Types.ObjectId();
+    await mongoose.models.User.create({
+      _id: userId,
+      email: 'guest@example.test',
+      provider: 'anonymous',
+      role: 'GUEST',
+    });
+    const previous = process.env.DISABLE_BILLING_GATING;
+    process.env.DISABLE_BILLING_GATING = 'true';
+    try {
+      await expectDenied(
+        checkBillingAccess({ userId, modelId: 'gpt-5.5', isGuest: true }, gatingDeps()),
+        'upgrade_required_model',
+      );
+      await expectDenied(
+        checkBillingAccess(
+          { userId, modelId: 'gpt-5.4-nano', featureFlag: 'web_search', isGuest: true },
+          gatingDeps(),
+        ),
+        'feature_not_available',
+      );
+      expect(await mongoose.models.Quota.countDocuments({ user_id: userId })).toBe(0);
+    } finally {
+      if (previous === undefined) delete process.env.DISABLE_BILLING_GATING;
+      else process.env.DISABLE_BILLING_GATING = previous;
+    }
+  });
   test('free user + expensive model → throws upgrade_required_model', async () => {
     expect.assertions(2);
     const userId = new mongoose.Types.ObjectId();

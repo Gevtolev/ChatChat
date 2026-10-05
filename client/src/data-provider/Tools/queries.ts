@@ -1,7 +1,9 @@
+import { useRecoilValue } from 'recoil';
 import { useQuery } from '@tanstack/react-query';
-import { Constants, QueryKeys, dataService } from 'librechat-data-provider';
+import { Constants, QueryKeys, SystemRoles, dataService } from 'librechat-data-provider';
 import type { QueryObserverResult, UseQueryOptions } from '@tanstack/react-query';
 import type t from 'librechat-data-provider';
+import store from '~/store';
 
 export const useVerifyAgentToolAuth = (
   params: t.VerifyToolAuthParams,
@@ -23,6 +25,7 @@ export const useGetToolCalls = <TData = t.ToolCallResults>(
   params: t.GetToolCallParams,
   config?: UseQueryOptions<t.ToolCallResults, unknown, TData>,
 ): QueryObserverResult<TData, unknown> => {
+  const user = useRecoilValue(store.user);
   const { conversationId = '' } = params;
   return useQuery<t.ToolCallResults, unknown, TData>(
     [QueryKeys.toolCalls, conversationId],
@@ -31,12 +34,14 @@ export const useGetToolCalls = <TData = t.ToolCallResults>(
       refetchOnWindowFocus: false,
       refetchOnReconnect: false,
       refetchOnMount: false,
-      enabled:
-        conversationId.length > 0 &&
-        conversationId !== Constants.NEW_CONVO &&
-        conversationId !== Constants.PENDING_CONVO &&
-        conversationId !== Constants.SEARCH,
       ...config,
+      enabled:
+        user?.role !== SystemRoles.GUEST &&
+        (config?.enabled ??
+          (conversationId.length > 0 &&
+            conversationId !== Constants.NEW_CONVO &&
+            conversationId !== Constants.PENDING_CONVO &&
+            conversationId !== Constants.SEARCH)),
     },
   );
 };

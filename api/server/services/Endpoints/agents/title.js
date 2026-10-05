@@ -34,19 +34,18 @@ const addTitle = async (req, { text, response, client }) => {
     });
 
     let titlePromise;
+    let clientTitleTask;
     let abortController = new AbortController();
     if (client && typeof client.titleConvo === 'function') {
-      titlePromise = Promise.race([
-        client
-          .titleConvo({
-            text,
-            abortController,
-          })
-          .catch((error) => {
-            logger.error('Client title error:', error);
-          }),
-        timeoutPromise,
-      ]);
+      clientTitleTask = client
+        .titleConvo({
+          text,
+          abortController,
+        })
+        .catch((error) => {
+          logger.error('Client title error:', error);
+        });
+      titlePromise = Promise.race([clientTitleTask, timeoutPromise]);
     } else {
       return;
     }
@@ -54,6 +53,9 @@ const addTitle = async (req, { text, response, client }) => {
     const title = await titlePromise;
     if (!abortController.signal.aborted) {
       abortController.abort();
+    }
+    if (req.user?.provider === 'anonymous') {
+      await clientTitleTask;
     }
     if (timeoutId) {
       clearTimeout(timeoutId);

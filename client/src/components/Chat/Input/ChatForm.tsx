@@ -2,7 +2,12 @@ import { memo, useRef, useMemo, useEffect, useState, useCallback } from 'react';
 import { useWatch } from 'react-hook-form';
 import { TextareaAutosize } from '@librechat/client';
 import { useRecoilState, useRecoilValue, useRecoilCallback } from 'recoil';
-import { Constants, isAssistantsEndpoint, isAgentsEndpoint } from 'librechat-data-provider';
+import {
+  Constants,
+  SystemRoles,
+  isAssistantsEndpoint,
+  isAgentsEndpoint,
+} from 'librechat-data-provider';
 import type { TMessage, TConversation } from 'librechat-data-provider';
 import type { ExtendedFile, FileSetter, ConvoGenerator } from '~/common';
 import type { QueuedMessageContext } from '~/hooks/Chat/useSteering';
@@ -14,6 +19,7 @@ import {
 } from '~/Providers';
 import {
   useTextarea,
+  useAuthContext,
   useAutoSave,
   useLocalize,
   useRequiresKey,
@@ -76,6 +82,8 @@ const ChatForm = memo(function ChatForm({
   const textAreaRef = useRef<HTMLTextAreaElement>(null);
   useFocusChatEffect(textAreaRef);
   const localize = useLocalize();
+  const { user } = useAuthContext();
+  const isGuest = user?.role === SystemRoles.GUEST;
 
   const [isCollapsed, setIsCollapsed] = useState(false);
   const [, setIsScrollable] = useState(false);
@@ -235,10 +243,10 @@ const ChatForm = memo(function ChatForm({
     [methods, setFiles, restoreComposerContext],
   );
   const steering = useSteering({
-    index,
+    index: isGuest ? -1 : index,
     conversationId,
     conversation,
-    isSubmitting,
+    isSubmitting: isGuest ? false : isSubmitting,
     // No ask-answer-mode (HITL Q&A) in this fork — the composer is never
     // borrowed for an in-run question, so during-run steer/queue always applies.
     answerModeActive: false,
@@ -248,6 +256,7 @@ const ChatForm = memo(function ChatForm({
     sendNow,
     stopGenerating,
   });
+  const duringRunActive = !isGuest && steering.duringRunActive;
 
   /** Read at call time, not captured: a reclaim resolves into the callback from
    *  the render it was clicked in, so the closure's `conversationId` is the OLD
@@ -356,8 +365,8 @@ const ChatForm = memo(function ChatForm({
     disabled: disableInputs,
     placeholder,
     // Enter stays live during a run when it can steer/queue instead of send.
-    allowSubmitWhileGenerating: steering.duringRunActive,
-    onDuringRunModifier: steering.duringRunActive ? handleDuringRunModifier : undefined,
+    allowSubmitWhileGenerating: duringRunActive,
+    onDuringRunModifier: duringRunActive ? handleDuringRunModifier : undefined,
   });
 
   useQueryParams({ textAreaRef });
@@ -408,7 +417,7 @@ const ChatForm = memo(function ChatForm({
    *  active — it is Enter's only path to a click, and `StopButton` unmounts
    *  or `SendButton` disables during a run, so neither can receive it. */
   const duringRunSlot = (() => {
-    if (steering.duringRunActive && (textValue?.trim() ?? '') !== '') {
+    if (duringRunActive && (textValue?.trim() ?? '') !== '') {
       return (
         <DuringRunSendButton
           ref={submitButtonRef}
@@ -439,9 +448,12 @@ const ChatForm = memo(function ChatForm({
   return (
     <form
       onSubmit={methods.handleSubmit((data) => {
+        if (isGuest && isSubmitting) {
+          return;
+        }
         // During a run, a submit steers or queues per the effective action
         // instead of starting a new turn (which would be dropped anyway).
-        if (steering.duringRunActive) {
+        if (duringRunActive) {
           if (steering.submitDuringRun(data.text)) {
             methods.reset();
           }
@@ -466,7 +478,7 @@ const ChatForm = memo(function ChatForm({
         <div className="relative flex w-full flex-col">
           {/* Run-scoped: `enabled` alone is any primary composer on a steerable
               endpoint, so a chip that outlives the run would strand a bubble. */}
-          {steering.enabled && isSubmitting && (
+          {!isGuest && steering.enabled && isSubmitting && (
             <InFlightSteers
               steering={steering}
               conversationId={conversationId}
@@ -474,28 +486,36 @@ const ChatForm = memo(function ChatForm({
             />
           )}
           <div className={cn('flex w-full items-center', isRTL && 'flex-row-reverse')}>
-            <Mention
-              index={index}
-              popoverAtom={plusPopoverAtom}
-              newConversation={generateConversation}
-              textAreaRef={textAreaRef}
-              commandChar="+"
-              placeholder="com_ui_add_model_preset"
-              includeAssistants={false}
-            />
-            <Mention
-              index={index}
-              popoverAtom={mentionPopoverAtom}
-              newConversation={newConversation}
-              textAreaRef={textAreaRef}
-            />
-            <PromptsCommand index={index} textAreaRef={textAreaRef} submitPrompt={submitPrompt} />
-            <SkillsCommand
-              index={index}
-              textAreaRef={textAreaRef}
-              conversationId={conversationId}
-              agentId={conversation?.agent_id}
-            />
+            {!isGuest && (
+              <>
+                <Mention
+                  index={index}
+                  popoverAtom={plusPopoverAtom}
+                  newConversation={generateConversation}
+                  textAreaRef={textAreaRef}
+                  commandChar="+"
+                  placeholder="com_ui_add_model_preset"
+                  includeAssistants={false}
+                />
+                <Mention
+                  index={index}
+                  popoverAtom={mentionPopoverAtom}
+                  newConversation={newConversation}
+                  textAreaRef={textAreaRef}
+                />
+                <PromptsCommand
+                  index={index}
+                  textAreaRef={textAreaRef}
+                  submitPrompt={submitPrompt}
+                />
+                <SkillsCommand
+                  index={index}
+                  textAreaRef={textAreaRef}
+                  conversationId={conversationId}
+                  agentId={conversation?.agent_id}
+                />
+              </>
+            )}
             <div
               onClick={handleContainerClick}
               className={cn(
@@ -506,9 +526,9 @@ const ChatForm = memo(function ChatForm({
                   : 'border-border-light bg-surface-chat',
               )}
             >
-              <TextareaHeader addedConvo={addedConvo} setAddedConvo={setAddedConvo} />
-              <PendingManualSkillsChips conversationId={conversationId} />
-              {steering.enabled && (
+              {!isGuest && <TextareaHeader addedConvo={addedConvo} setAddedConvo={setAddedConvo} />}
+              {!isGuest && <PendingManualSkillsChips conversationId={conversationId} />}
+              {!isGuest && steering.enabled && (
                 <PendingSteerChips
                   conversationId={conversationId}
                   steering={steering}
@@ -517,18 +537,22 @@ const ChatForm = memo(function ChatForm({
                 />
               )}
               {/* WIP */}
-              <EditBadges
-                isEditingChatBadges={isEditingBadges}
-                handleCancelBadges={handleCancelBadges}
-                handleSaveBadges={handleSaveBadges}
-                setBadges={setBadges}
-              />
-              <FileFormChat
-                conversation={conversation}
-                files={files}
-                setFiles={setFiles}
-                setFilesLoading={setFilesLoading}
-              />
+              {!isGuest && (
+                <>
+                  <EditBadges
+                    isEditingChatBadges={isEditingBadges}
+                    handleCancelBadges={handleCancelBadges}
+                    handleSaveBadges={handleSaveBadges}
+                    setBadges={setBadges}
+                  />
+                  <FileFormChat
+                    conversation={conversation}
+                    files={files}
+                    setFiles={setFiles}
+                    setFilesLoading={setFilesLoading}
+                  />
+                </>
+              )}
               {endpoint && (
                 <div className={cn('flex', isRTL ? 'flex-row-reverse' : 'flex-row')}>
                   <div
@@ -551,8 +575,8 @@ const ChatForm = memo(function ChatForm({
                           textAreaRef as React.MutableRefObject<HTMLTextAreaElement | null>
                         ).current = e;
                       }}
-                      disabled={disableInputs || isNotAppendable}
-                      onPaste={handlePaste}
+                      disabled={disableInputs || isNotAppendable || (isGuest && isSubmitting)}
+                      onPaste={isGuest ? undefined : handlePaste}
                       onKeyDown={handleKeyDown}
                       onKeyUp={handleKeyUp}
                       onCompositionStart={handleCompositionStart}
@@ -588,32 +612,36 @@ const ChatForm = memo(function ChatForm({
                   isRTL ? 'flex-row-reverse' : 'flex-row',
                 )}
               >
-                <div className={`${isRTL ? 'mr-2' : 'ml-2'}`}>
-                  <AttachFileChat
-                    conversation={conversation}
-                    disableInputs={disableInputs}
-                    files={files}
-                    setFiles={setFiles}
-                    setFilesLoading={setFilesLoading}
-                  />
-                </div>
-                <BadgeRow
-                  showEphemeralBadges={
-                    !!endpoint &&
-                    !hideBadgeRow &&
-                    !isAgentsEndpoint(endpoint) &&
-                    !isAssistantsEndpoint(endpoint)
-                  }
-                  isSubmitting={isSubmitting}
-                  conversationId={conversationId}
-                  specName={conversation?.spec}
-                  onChange={setBadges}
-                  isInChat={
-                    Array.isArray(conversation?.messages) && conversation.messages.length >= 1
-                  }
-                />
+                {!isGuest && (
+                  <>
+                    <div className={`${isRTL ? 'mr-2' : 'ml-2'}`}>
+                      <AttachFileChat
+                        conversation={conversation}
+                        disableInputs={disableInputs}
+                        files={files}
+                        setFiles={setFiles}
+                        setFilesLoading={setFilesLoading}
+                      />
+                    </div>
+                    <BadgeRow
+                      showEphemeralBadges={
+                        !!endpoint &&
+                        !hideBadgeRow &&
+                        !isAgentsEndpoint(endpoint) &&
+                        !isAssistantsEndpoint(endpoint)
+                      }
+                      isSubmitting={isSubmitting}
+                      conversationId={conversationId}
+                      specName={conversation?.spec}
+                      onChange={setBadges}
+                      isInChat={
+                        Array.isArray(conversation?.messages) && conversation.messages.length >= 1
+                      }
+                    />
+                  </>
+                )}
                 <div className="mx-auto flex" />
-                {SpeechToText && (
+                {!isGuest && SpeechToText && (
                   <AudioRecorder
                     methods={methods}
                     ask={submitMessage}
@@ -622,7 +650,7 @@ const ChatForm = memo(function ChatForm({
                     isSubmitting={isSubmitting}
                   />
                 )}
-                {steering.duringRunActive &&
+                {duringRunActive &&
                   steering.canControlGeneration &&
                   (textValue?.trim() ?? '') !== '' && (
                     <div className={`${isRTL ? 'ml-2' : 'mr-2'}`}>
@@ -635,7 +663,7 @@ const ChatForm = memo(function ChatForm({
                     </div>
                   )}
                 <div className={`${isRTL ? 'ml-2' : 'mr-2'}`}>
-                  {isSubmitting && (showStopButton || steering.duringRunActive)
+                  {isSubmitting && (showStopButton || duringRunActive)
                     ? duringRunSlot
                     : endpoint && (
                         <SendButton
@@ -648,7 +676,7 @@ const ChatForm = memo(function ChatForm({
                       )}
                 </div>
               </div>
-              {TextToSpeech && automaticPlayback && <StreamAudio index={index} />}
+              {!isGuest && TextToSpeech && automaticPlayback && <StreamAudio index={index} />}
             </div>
           </div>
         </div>

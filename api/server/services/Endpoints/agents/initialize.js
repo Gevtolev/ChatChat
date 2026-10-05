@@ -16,6 +16,7 @@ const {
 } = require('@librechat/api');
 const {
   Permissions,
+  SystemRoles,
   ResourceType,
   EModelEndpoint,
   PermissionBits,
@@ -141,7 +142,8 @@ const initializeClient = async ({ req, res, signal, endpointOption }) => {
    *      `agent.skills` allowlist narrows the catalog; empty/undefined
    *      allowlist with the toggle on = full accessible catalog. */
   const enabledCapabilities = new Set(appConfig?.endpoints?.[EModelEndpoint.agents]?.capabilities);
-  const skillsCapabilityEnabled = enabledCapabilities.has(AgentCapabilities.skills);
+  const isGuest = req.user?.role === SystemRoles.GUEST || req.user?.provider === 'anonymous';
+  const skillsCapabilityEnabled = !isGuest && enabledCapabilities.has(AgentCapabilities.skills);
   const codeEnvAvailable = enabledCapabilities.has(AgentCapabilities.execute_code);
   const ephemeralSkillsToggle = req.body?.ephemeralAgent?.skills === true;
 

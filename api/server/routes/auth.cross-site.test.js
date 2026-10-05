@@ -106,6 +106,18 @@ describe('local login endpoints reject cross-site submissions', () => {
     jest.clearAllMocks();
   });
 
+  it('rejects cross-site guest session creation before issuing cookies', async () => {
+    const response = await request(app)
+      .post('/api/auth/anonymous')
+      .set('Host', 'chat.example.com')
+      .set('Sec-Fetch-Site', 'cross-site')
+      .set('Origin', OTHER_ORIGIN)
+      .send({});
+    expect(response.status).toBe(403);
+    expect(response.body.code).toBe(ErrorTypes.AUTH_CROSS_ORIGIN);
+    expect(response.headers['set-cookie']).toBeUndefined();
+  });
+
   it('rejects a login form submitted from another site before authenticating', async () => {
     const response = await request(app)
       .post('/api/auth/login')

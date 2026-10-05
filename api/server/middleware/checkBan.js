@@ -59,7 +59,7 @@ const checkBan = async (req, res, next = () => {}) => {
       return next();
     }
 
-    req.ip = removePorts(req);
+    const ip = removePorts(req);
     let userId = req.user?.id ?? req.user?._id ?? null;
 
     if (!userId && req?.body?.email) {
@@ -67,12 +67,12 @@ const checkBan = async (req, res, next = () => {}) => {
       userId = user?._id ? user._id.toString() : userId;
     }
 
-    if (!userId && !req.ip) {
+    if (!userId && !ip) {
       return next();
     }
 
     const useRedis = isEnabled(process.env.USE_REDIS);
-    const ipKey = getBanCacheKey('ip', req.ip, useRedis);
+    const ipKey = getBanCacheKey('ip', ip, useRedis);
     const userKey = getBanCacheKey('user', userId, useRedis);
 
     const [cachedIPBan, cachedUserBan] = await Promise.all([
@@ -93,7 +93,7 @@ const checkBan = async (req, res, next = () => {}) => {
     }
 
     const [ipBan, userBan] = await Promise.all([
-      req.ip ? banLogs.get(req.ip) : undefined,
+      ip ? banLogs.get(ip) : undefined,
       userId ? banLogs.get(userId) : undefined,
     ]);
 
@@ -114,7 +114,7 @@ const checkBan = async (req, res, next = () => {}) => {
     if (timeLeft <= 0) {
       const cleanups = [];
       if (ipBan) {
-        cleanups.push(banLogs.delete(req.ip));
+        cleanups.push(banLogs.delete(ip));
       }
       if (userBan) {
         cleanups.push(banLogs.delete(userId));

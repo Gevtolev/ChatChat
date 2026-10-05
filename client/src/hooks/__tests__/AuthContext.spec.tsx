@@ -37,6 +37,8 @@ let mockCapturedLogoutOptions: {
 };
 
 const mockRefreshMutate = jest.fn();
+const mockRefreshMutateAsync = jest.fn();
+const mockAnonymousMutateAsync = jest.fn();
 const mockGetStartupConfig = jest.fn<
   { data: Record<string, unknown> | undefined; isLoading: boolean },
   []
@@ -61,7 +63,11 @@ jest.mock('~/data-provider', () => ({
       return { mutate: jest.fn() };
     },
   ),
-  useRefreshTokenMutation: jest.fn(() => ({ mutate: mockRefreshMutate })),
+  useRefreshTokenMutation: jest.fn(() => ({
+    mutate: mockRefreshMutate,
+    mutateAsync: mockRefreshMutateAsync,
+  })),
+  useAnonymousLoginMutation: jest.fn(() => ({ mutateAsync: mockAnonymousMutateAsync })),
   useGetUserQuery: jest.fn(() => ({
     data: undefined,
     isError: false,
@@ -87,6 +93,7 @@ function TestConsumer() {
     <div
       data-testid="consumer"
       data-authenticated={ctx.isAuthenticated}
+      data-user={ctx.user?.id ?? ''}
       data-error={ctx.error ?? ''}
       data-roles={JSON.stringify(ctx.roles ?? {})}
     />
@@ -734,5 +741,132 @@ describe('AuthContextProvider — custom role detection and fetching', () => {
 
     mockUseGetRole.mockReturnValue({ data: null });
     jest.useRealTimers();
+  });
+});
+
+describe('AuthContextProvider — guest session bootstrap', () => {
+  const guest = { user: { id: 'guest-1', role: 'GUEST' }, token: 'guest-token' };
+  const registered = { user: { id: 'account-1', role: 'USER' }, token: 'account-token' };
+  const mockLockRequest = jest.fn(async (_name: string, callback: () => Promise<void>) =>
+    callback(),
+  );
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers();
+    sessionStorage.clear();
+    window.history.replaceState({}, '', '/');
+    mockGetStartupConfig.mockReturnValue({
+      data: { anonymousAccessEnabled: true },
+      isLoading: false,
+    });
+    mockRefreshMutateAsync.mockResolvedValue({ token: '' });
+    mockAnonymousMutateAsync.mockResolvedValue(guest);
+    Object.defineProperty(navigator, 'locks', {
+      configurable: true,
+      value: { request: mockLockRequest },
+    });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    sessionStorage.clear();
+    window.history.replaceState({}, '', '/');
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: undefined });
+  });
+
+  const finishInitialRefresh = async (data: object) => {
+    const [, options] = mockRefreshMutate.mock.calls[0];
+    await act(async () => {
+      options.onSuccess(data);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+  };
+
+  it.each(['/', '/c/new'])(
+    'starts a guest on %s only after confirming no session inside the browser lock',
+    async (path) => {
+      window.history.replaceState({}, '', path);
+      const { getByTestId } = renderProviderLive();
+      expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
+      await finishInitialRefresh({ token: '' });
+      expect(mockLockRequest).toHaveBeenCalledWith('guest-session-bootstrap', expect.any(Function));
+      expect(mockRefreshMutateAsync).toHaveBeenCalledTimes(1);
+      expect(mockAnonymousMutateAsync).toHaveBeenCalledTimes(1);
+      expect(getByTestId('consumer')).toHaveAttribute('data-user', 'guest-1');
+      expect(getByTestId('consumer')).toHaveAttribute('data-authenticated', 'true');
+    },
+  );
+
+  it('restores an existing account without requesting an anonymous identity', async () => {
+    const { getByTestId } = renderProviderLive();
+    await finishInitialRefresh(registered);
+    expect(getByTestId('consumer')).toHaveAttribute('data-user', 'account-1');
+    expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
+    expect(mockLockRequest).not.toHaveBeenCalled();
+  });
+
+  it('reuses a session created by another tab while waiting for the browser lock', async () => {
+    mockRefreshMutateAsync.mockResolvedValue(registered);
+    const { getByTestId } = renderProviderLive();
+    await finishInitialRefresh({ token: '' });
+    expect(getByTestId('consumer')).toHaveAttribute('data-user', 'account-1');
+    expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('keeps the direct login page for a restored guest', async () => {
+    window.history.replaceState({}, '', '/login');
+    sessionStorage.setItem(SESSION_KEY, '/c/trial-chat');
+    const { getByTestId } = renderProviderLive();
+    await finishInitialRefresh(guest);
+    expect(getByTestId('consumer')).toHaveAttribute('data-user', 'guest-1');
+    expect(mockNavigate).not.toHaveBeenCalled();
+    expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
+  });
+
+  it('does not create a guest when the visitor directly enters login', async () => {
+    window.history.replaceState({}, '', '/login');
+    renderProviderLive();
+    await finishInitialRefresh({ token: '' });
+    expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
+    expect(mockLockRequest).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, 403, 500])(
+    'does not create a guest after refresh failure status %s',
+    async (status) => {
+      renderProviderLive();
+      const [, options] = mockRefreshMutate.mock.calls[0];
+      await act(async () => {
+        options.onError({ response: status ? { status } : undefined });
+      });
+      expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
+      expect(mockLockRequest).not.toHaveBeenCalled();
+    },
+  );
+
+  it('creates a guest after an expired session returns 401', async () => {
+    const { getByTestId } = renderProviderLive();
+    const [, options] = mockRefreshMutate.mock.calls[0];
+    await act(async () => {
+      options.onError({ response: { status: 401 } });
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    act(() => {
+      jest.advanceTimersByTime(100);
+    });
+    expect(getByTestId('consumer')).toHaveAttribute('data-user', 'guest-1');
+  });
+
+  it('does not create a guest when the second refresh fails with a server error', async () => {
+    mockRefreshMutateAsync.mockRejectedValue({ response: { status: 500 } });
+    renderProviderLive();
+    await finishInitialRefresh({ token: '' });
+    expect(mockAnonymousMutateAsync).not.toHaveBeenCalled();
   });
 });

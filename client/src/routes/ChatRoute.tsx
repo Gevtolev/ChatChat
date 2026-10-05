@@ -3,7 +3,7 @@ import { useRecoilCallback, useRecoilValue } from 'recoil';
 import { useQueryClient } from '@tanstack/react-query';
 import { Spinner, useToastContext } from '@librechat/client';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { Constants, EModelEndpoint } from 'librechat-data-provider';
+import { Constants, EModelEndpoint, SystemRoles } from 'librechat-data-provider';
 import { useGetModelsQuery } from 'librechat-data-provider/react-query';
 import type { TPreset } from 'librechat-data-provider';
 import {
@@ -43,6 +43,7 @@ export default function ChatRoute() {
   const { data: startupConfig } = useGetStartupConfig();
   const { isAuthenticated, user, roles } = useAuthRedirect();
   const queryClient = useQueryClient();
+  const isGuest = user?.role === SystemRoles.GUEST;
 
   const defaultTemporaryChat = useRecoilValue(temporaryStore.defaultTemporaryChat);
   const setIsTemporary = useRecoilCallback(
@@ -58,7 +59,7 @@ export default function ChatRoute() {
   const [searchParams] = useSearchParams();
   const { conversationId = '' } = useParams();
   const projectIdParam = searchParams.get('projectId');
-  const chatProjectId = isValidChatProjectId(projectIdParam) ? projectIdParam : null;
+  const chatProjectId = !isGuest && isValidChatProjectId(projectIdParam) ? projectIdParam : null;
   useIdChangeEffect(conversationId);
   const { hasSetConversation, conversation } = store.useCreateConversationAtom(index);
   const { newConversation } = useNewConvo();
@@ -131,6 +132,9 @@ export default function ChatRoute() {
       const result = getDefaultModelSpec(startupConfig);
       const spec = result?.default ?? result?.last;
       const specPreset = spec ? getModelSpecPreset(spec) : undefined;
+      if (isGuest) {
+        return specPreset;
+      }
 
       const queryParams: Record<string, string> = {};
       searchParams.forEach((value, key) => {

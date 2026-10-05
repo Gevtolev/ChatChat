@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Outlet, useNavigate, useLocation } from 'react-router-dom';
 import type { TStartupConfig } from 'librechat-data-provider';
 import { TranslationKeys, useLocalize } from '~/hooks';
@@ -28,13 +28,14 @@ export default function StartupLayout({ isAuthenticated }: { isAuthenticated?: b
   const localize = useLocalize();
   const navigate = useNavigate();
   const location = useLocation();
+  const hasPendingRedirectRef = useRef(false);
+  hasPendingRedirectRef.current ||=
+    new URLSearchParams(window.location.search).has(REDIRECT_PARAM) ||
+    sessionStorage.getItem(SESSION_KEY) != null;
 
   useEffect(() => {
     if (isAuthenticated) {
-      const hasPendingRedirect =
-        new URLSearchParams(window.location.search).has(REDIRECT_PARAM) ||
-        sessionStorage.getItem(SESSION_KEY) != null;
-      if (!hasPendingRedirect) {
+      if (!hasPendingRedirectRef.current) {
         navigate('/c/new', { replace: true });
       }
     }

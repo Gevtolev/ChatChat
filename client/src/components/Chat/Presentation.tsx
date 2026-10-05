@@ -1,18 +1,20 @@
 import { lazy, Suspense, useEffect, useMemo } from 'react';
 import { useRecoilValue } from 'recoil';
-import { FileSources, LocalStorageKeys } from 'librechat-data-provider';
+import { FileSources, LocalStorageKeys, SystemRoles } from 'librechat-data-provider';
 import type { ExtendedFile } from '~/common';
 import useResetArtifactsOnConversationChange from '~/hooks/Artifacts/useResetArtifactsOnConversationChange';
 import DragDropWrapper from '~/components/Chat/Input/Files/DragDropWrapper';
 import { EditorProvider, ArtifactsProvider } from '~/Providers';
 import { useDeleteFilesMutation } from '~/data-provider';
 import { SidePanelGroup } from '~/components/SidePanel';
-import { useSetFilesToDelete } from '~/hooks';
+import { useAuthContext, useSetFilesToDelete } from '~/hooks';
 import store from '~/store';
 
 const Artifacts = lazy(() => import('~/components/Artifacts/Artifacts'));
 
 export default function Presentation({ children }: { children: React.ReactNode }) {
+  const { user } = useAuthContext();
+  const isGuest = user?.role === SystemRoles.GUEST;
   const artifacts = useRecoilValue(store.artifactsState);
   const artifactsVisibility = useRecoilValue(store.artifactsVisibility);
   // Render-gating the panel on `currentArtifactId != null` (in addition
@@ -39,6 +41,9 @@ export default function Presentation({ children }: { children: React.ReactNode }
   });
 
   useEffect(() => {
+    if (isGuest) {
+      return;
+    }
     const filesToDelete = localStorage.getItem(LocalStorageKeys.FILES_TO_DELETE);
     const map = JSON.parse(filesToDelete ?? '{}') as Record<string, ExtendedFile>;
     const files = Object.values(map)
@@ -57,7 +62,7 @@ export default function Presentation({ children }: { children: React.ReactNode }
       return;
     }
     mutateAsync({ files });
-  }, [mutateAsync]);
+  }, [mutateAsync, isGuest]);
 
   const artifactsElement = useMemo(() => {
     if (
@@ -77,6 +82,14 @@ export default function Presentation({ children }: { children: React.ReactNode }
     }
     return null;
   }, [artifactsVisibility, artifacts, currentArtifactId]);
+
+  if (isGuest) {
+    return (
+      <main className="relative flex h-full w-full flex-col overflow-hidden bg-presentation">
+        {children}
+      </main>
+    );
+  }
 
   return (
     <DragDropWrapper className="relative flex w-full grow overflow-hidden bg-presentation">

@@ -59,6 +59,8 @@ export async function checkBillingAccess(
   args: {
     userId: string | Types.ObjectId;
     modelId: string;
+    /** Visitors always retain model and feature restrictions during test bypass. */
+    isGuest?: boolean;
     featureFlag?: FeatureKey;
     /**
      * Prompt tokens this call is about to send, for refusing one the balance
@@ -107,7 +109,7 @@ export async function checkBillingAccess(
    */
   const bypassEnforcement = isEnabled(process.env.DISABLE_BILLING_GATING);
 
-  if (!bypassEnforcement) {
+  if (!bypassEnforcement || args.isGuest === true) {
     const tier = getModelTier(args.modelId);
 
     if (!plan.allowed_cost_tiers.includes(tier)) {

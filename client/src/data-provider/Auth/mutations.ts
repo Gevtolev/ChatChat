@@ -57,6 +57,13 @@ export const useLoginUserMutation = (
   });
 };
 
+export const useAnonymousLoginMutation = (): UseMutationResult<
+  t.TLoginResponse,
+  unknown,
+  undefined,
+  unknown
+> => useMutation([MutationKeys.anonymousLogin], { mutationFn: () => dataService.anonymousLogin() });
+
 export const useRefreshTokenMutation = (
   options?: t.MutationOptions<t.TRefreshTokenResponse | undefined, undefined, unknown, unknown>,
 ): UseMutationResult<t.TRefreshTokenResponse | undefined, unknown, undefined, unknown> => {

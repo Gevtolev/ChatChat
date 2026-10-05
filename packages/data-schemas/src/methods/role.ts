@@ -35,18 +35,20 @@ export interface RoleDeps {
 export function createRoleMethods(mongoose: typeof import('mongoose'), deps: RoleDeps = {}) {
   /**
    * Initialize default roles in the system.
-   * Creates the default roles (ADMIN, USER) if they don't exist in the database.
+   * Creates the default roles (ADMIN, USER, GUEST) if they don't exist in the database.
    * Updates existing roles with new permission types if they're missing.
    */
   async function initializeRoles() {
     const Role = mongoose.models.Role;
 
-    for (const roleName of [SystemRoles.ADMIN, SystemRoles.USER]) {
+    for (const roleName of [SystemRoles.ADMIN, SystemRoles.USER, SystemRoles.GUEST]) {
       let role = await Role.findOne({ name: roleName });
       const defaultPerms = roleDefaults[roleName].permissions;
 
       if (!role) {
         role = new Role({ ...roleDefaults[roleName], description: '' });
+      } else if (roleName === SystemRoles.GUEST) {
+        role.permissions = defaultPerms;
       } else {
         if (role.description == null) {
           role.description = '';

@@ -6,6 +6,7 @@ const mockHandleSelectSpec = jest.fn();
 const mockToggleFavoriteSpec = jest.fn();
 let mockIsFavoriteSpec = false;
 let mockIsActive = false;
+let mockRole = 'USER';
 
 /** Mutable so a test can lock a spec without re-mocking the context. */
 const mockLockedSpecs = new Set<string>();
@@ -35,6 +36,8 @@ jest.mock('../SpecIcon', () => ({
   default: () => <span data-testid="spec-icon" />,
 }));
 
+jest.mock('~/hooks/AuthContext', () => ({ useAuthContext: () => ({ user: { role: mockRole } }) }));
+
 jest.mock('~/hooks', () => ({
   useLocalize: () => (key: string) => key,
   useFavorites: () => ({
@@ -58,6 +61,7 @@ describe('ModelSpecItem', () => {
     jest.clearAllMocks();
     mockIsFavoriteSpec = false;
     mockIsActive = false;
+    mockRole = 'USER';
     mockLockedSpecs.clear();
   });
 
@@ -156,4 +160,12 @@ describe('ModelSpecItem', () => {
       expect(screen.getByRole('button', { name: 'com_ui_pin' })).toHaveAttribute('tabindex', '0');
     });
   });
+});
+
+it('hides model pin actions for guests while leaving model selection available', () => {
+  mockRole = 'GUEST';
+  render(<ModelSpecItem spec={baseSpec} isSelected={false} />);
+  expect(screen.queryByRole('button', { name: 'com_ui_pin' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('menuitem'));
+  expect(mockHandleSelectSpec).toHaveBeenCalledWith(baseSpec);
 });

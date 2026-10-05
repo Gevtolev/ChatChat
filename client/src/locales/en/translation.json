@@ -2006,5 +2006,8 @@
   "com_ui_starter_generate_lyrics_s1": "Write lyrics about a summer road trip",
   "com_ui_starter_generate_lyrics_s2": "Write lyrics about late-night city lights",
   "com_ui_starter_generate_lyrics_s3": "Write lyrics about chasing a dream against the odds",
-  "com_ui_starter_generate_lyrics_s4": "Write lyrics about saying goodbye to an old friend"
+  "com_ui_starter_generate_lyrics_s4": "Write lyrics about saying goodbye to an old friend",
+  "com_error_guest_quota": "You've used your 3 trial messages. Log in to continue.",
+  "com_ui_guest_trial_complete": "Your trial is complete",
+  "com_ui_guest_login_continue": "Log in to keep your conversation and continue chatting."
 }

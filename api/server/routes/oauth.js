@@ -3,10 +3,16 @@ const express = require('express');
 const passport = require('passport');
 const { logger } = require('@librechat/data-schemas');
 const { ErrorTypes } = require('librechat-data-provider');
-const { createSetBalanceConfig } = require('@librechat/api');
+const { createSetBalanceConfig, createGuestOAuthMiddleware } = require('@librechat/api');
 const { checkDomainAllowed, loginLimiter, logHeaders } = require('~/server/middleware');
 const { createOAuthHandler } = require('~/server/controllers/auth/oauth');
-const { findBalanceByUser, upsertBalanceFields } = require('~/models');
+const {
+  findBalanceByUser,
+  upsertBalanceFields,
+  findSession,
+  getGuestUser,
+  getUserById,
+} = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 
 const setBalanceConfig = createSetBalanceConfig({
@@ -26,6 +32,18 @@ router.use(logHeaders);
 router.use(loginLimiter);
 
 const oauthHandler = createOAuthHandler();
+const guestGoogle = createGuestOAuthMiddleware('google', {
+  findSession,
+  getGuestUser,
+  getUserById,
+  getAppConfig,
+});
+const guestGitHub = createGuestOAuthMiddleware('github', {
+  findSession,
+  getGuestUser,
+  getUserById,
+  getAppConfig,
+});
 
 router.get('/error', (req, res) => {
   /** A single error message is pushed by passport when authentication fails. */
@@ -42,6 +60,7 @@ router.get('/error', (req, res) => {
  */
 router.get(
   '/google',
+  guestGoogle.preserve,
   passport.authenticate('google', {
     scope: ['openid', 'profile', 'email'],
     session: false,
@@ -55,6 +74,7 @@ router.get(
     session: false,
     scope: ['openid', 'profile', 'email'],
   }),
+  guestGoogle.restore,
   setBalanceConfig,
   checkDomainAllowed,
   oauthHandler,
@@ -65,6 +85,7 @@ router.get(
  */
 router.get(
   '/github',
+  guestGitHub.preserve,
   passport.authenticate('github', {
     scope: ['user:email', 'read:user'],
     session: false,
@@ -78,6 +99,7 @@ router.get(
     session: false,
     scope: ['user:email', 'read:user'],
   }),
+  guestGitHub.restore,
   setBalanceConfig,
   checkDomainAllowed,
   oauthHandler,

@@ -1,5 +1,5 @@
 import { Permissions, PermissionTypes, permissionsSchema } from './permissions';
-import { SystemRoles, roleDefaults } from './roles';
+import { SystemRoles, roleDefaults, isSystemRoleName } from './roles';
 
 const RESOURCE_MANAGEMENT_FIELDS: Permissions[] = [
   Permissions.CREATE,
@@ -19,6 +19,21 @@ const RESOURCE_PERMISSION_TYPES: PermissionTypes[] = [
 ];
 
 describe('roleDefaults', () => {
+  describe('GUEST role', () => {
+    it('recognizes guest as a reserved system role', () => {
+      expect(isSystemRoleName('GUEST')).toBe(true);
+    });
+
+    it('allows basic agent chat and denies every other permission', () => {
+      const guest = roleDefaults['GUEST' as SystemRoles];
+      expect(guest).toBeDefined();
+      for (const [type, permissions] of Object.entries(guest?.permissions ?? {})) {
+        for (const [permission, value] of Object.entries(permissions)) {
+          expect(value).toBe(type === PermissionTypes.AGENTS && permission === Permissions.USE);
+        }
+      }
+    });
+  });
   describe('USER role', () => {
     const userPerms = roleDefaults[SystemRoles.USER].permissions;
 

@@ -1,6 +1,12 @@
 import debounce from 'lodash/debounce';
 import React, { createContext, useContext, useState, useMemo, useCallback } from 'react';
-import { EModelEndpoint, isAgentsEndpoint, isAssistantsEndpoint } from 'librechat-data-provider';
+import {
+  EModelEndpoint,
+  SystemRoles,
+  isEphemeralAgentId,
+  isAgentsEndpoint,
+  isAssistantsEndpoint,
+} from 'librechat-data-provider';
 import type * as t from 'librechat-data-provider';
 import type { Endpoint, SelectedValues } from '~/common';
 import {
@@ -67,8 +73,18 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
     useModelSelectorChatContext();
   const localize = useLocalize();
   const { announcePolite } = useLiveAnnouncer();
+  const { user } = useAuthContext();
+  const isGuest = user?.role === SystemRoles.GUEST;
+  const { data: entitlements } = useGetEntitlements();
+  const lockedSpecs = useMemo(
+    () => new Set<string>(entitlements?.lockedModelSpecs ?? []),
+    [entitlements?.lockedModelSpecs],
+  );
   const modelSpecs = useMemo(() => {
     const specs = startupConfig?.modelSpecs?.list ?? [];
+    if (isGuest) {
+      return entitlements ? specs.filter((spec) => !lockedSpecs.has(spec.name)) : [];
+    }
     if (!agentsMap) {
       return specs;
     }
@@ -79,24 +95,23 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
      */
     return specs.filter((spec) => {
       if (spec.preset?.endpoint === EModelEndpoint.agents && spec.preset?.agent_id) {
-        return spec.preset.agent_id in agentsMap;
+        return isEphemeralAgentId(spec.preset.agent_id) || spec.preset.agent_id in agentsMap;
       }
       /** Keep non-agent modelSpecs */
       return true;
     });
-  }, [startupConfig, agentsMap]);
+  }, [startupConfig, agentsMap, isGuest, entitlements, lockedSpecs]);
 
-  const { user } = useAuthContext();
   const permissionLevel = useAgentDefaultPermissionLevel();
   const { data: agents = null } = useListAgentsQuery(
     { requiredPermission: permissionLevel },
     {
       select: (data) => data?.data,
-      enabled: !!user,
+      enabled: !!user && !isGuest,
     },
   );
 
-  const { mappedEndpoints, endpointRequiresUserKey } = useEndpoints({
+  const { mappedEndpoints: rawEndpoints, endpointRequiresUserKey } = useEndpoints({
     agents,
     assistantsMap,
     startupConfig,
@@ -118,13 +133,7 @@ export function ModelSelectorProvider({ children, startupConfig }: ModelSelector
     [agentsMap],
   );
 
-  const { data: entitlements } = useGetEntitlements();
-  /** A Set rather than the array: every rendered item asks about itself, and
-   *  `includes` on each would be quadratic across a long model list. */
-  const lockedSpecs = useMemo(
-    () => new Set<string>(entitlements?.lockedModelSpecs ?? []),
-    [entitlements?.lockedModelSpecs],
-  );
+  const mappedEndpoints = useMemo(() => (isGuest ? [] : rawEndpoints), [isGuest, rawEndpoints]);
 
   const { onSelectEndpoint, onSelectSpec } = useSelectMention({
     // presets,

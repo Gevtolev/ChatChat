@@ -393,6 +393,16 @@ describe('initializeRoles', () => {
     await Role.deleteMany({});
   });
 
+  it('replaces legacy guest permissions with the restricted defaults', async () => {
+    await new Role({
+      name: SystemRoles.GUEST,
+      permissions: roleDefaults[SystemRoles.ADMIN].permissions,
+    }).save();
+    await initializeRoles();
+    const guest = await getRoleByName(SystemRoles.GUEST);
+    expect(guest.permissions).toEqual(roleDefaults[SystemRoles.GUEST].permissions);
+  });
+
   it('should create default roles if they do not exist', async () => {
     await initializeRoles();
 

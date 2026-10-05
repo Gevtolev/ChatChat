@@ -6,6 +6,7 @@ const {
   verifyBackupCode,
 } = require('~/server/services/twoFactorService');
 const { setAuthTokens } = require('~/server/services/AuthService');
+const { claimGuestSession } = require('~/server/services/guestSession');
 const { getUserById } = require('~/models');
 
 /**
@@ -50,6 +51,7 @@ const verify2FAWithTempToken = async (req, res) => {
     delete userData.backupCodes;
     userData.id = user._id.toString();
 
+    await claimGuestSession(req, user._id);
     const authToken = await setAuthTokens(user._id, res, null, req);
     return res.status(200).json({ token: authToken, user: userData });
   } catch (err) {

@@ -255,6 +255,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
   }
 
   let client = null;
+  let jobCreatedAt;
 
   try {
     logger.debug(`[ResumableAgentController] Creating job`, {
@@ -290,7 +291,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     // lifetime, even if a later request against the same job advertises a
     // different marker or the server-wide capability changes under it.
     generationProtocolVersion = negotiateExistingGenerationProtocol(req, job);
-    const jobCreatedAt = job.createdAt; // Capture creation time to detect job replacement
+    jobCreatedAt = job.createdAt; // Capture creation time to detect job replacement
     req._resumableStreamId = streamId;
 
     let recoveredSteerCommitted = false;
@@ -344,7 +345,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
      * actual response messageId isn't available yet. The final response save will
      * overwrite this with the complete response using the same messageId pattern.
      */
-    job.emitter.on('allSubscribersLeft', async (aggregatedContent) => {
+    const saveDisconnectedResponse = async (aggregatedContent) => {
       if (partialResponseSaved || !aggregatedContent || aggregatedContent.length === 0) {
         return;
       }
@@ -405,7 +406,30 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         // Reset flag so we can try again if subscribers reconnect and leave again
         partialResponseSaved = false;
       }
-    });
+    };
+    const pendingGuestSaves = new Set();
+    let guestFinishing = false;
+    const onSubscribersLeft = (content) => {
+      if (guestFinishing) return;
+      const saving = saveDisconnectedResponse(content);
+      if (req.finishGuestRequest) {
+        pendingGuestSaves.add(saving);
+        saving.finally(() => pendingGuestSaves.delete(saving)).catch(() => {});
+      }
+      return saving;
+    };
+    job.emitter.on('allSubscribersLeft', onSubscribersLeft);
+    const finishGuestSaves = async () => {
+      guestFinishing = true;
+      await Promise.allSettled([...pendingGuestSaves]);
+    };
+    if (req.finishGuestRequest) {
+      const release = req.finishGuestRequest;
+      req.finishGuestRequest = async () => {
+        await finishGuestSaves();
+        await release();
+      };
+    }
 
     /** @type {{ client: TAgentClient; userMCPAuthMap?: Record<string, Record<string, string>> }} */
     const result = await initializeClient({
@@ -417,7 +441,12 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     });
 
     if (job.abortController.signal.aborted) {
-      GenerationJobManager.completeJob(streamId, 'Request aborted during initialization');
+      const terminal = GenerationJobManager.completeJob(
+        streamId,
+        'Request aborted during initialization',
+        req.finishGuestRequest ? jobCreatedAt : undefined,
+      );
+      if (req.finishGuestRequest) await terminal;
       await decrementPendingRequest(userId);
       return;
     }
@@ -444,6 +473,12 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     const getReqData = (data = {}) => {
       if (data.userMessage) {
         userMessage = data.userMessage;
+      }
+      if (req.finishGuestRequest && data.userMessagePromise) {
+        pendingGuestSaves.add(data.userMessagePromise);
+        data.userMessagePromise
+          .finally(() => pendingGuestSaves.delete(data.userMessagePromise))
+          .catch(() => {});
       }
       // conversationId is pre-generated, no need to update from callback
     };
@@ -553,6 +588,10 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
           interfaceConfig: req?.config?.interfaceConfig,
         };
 
+        if (req.finishGuestRequest) {
+          await finishGuestSaves();
+        }
+
         if (!client.skipSaveUserMessage) {
           if (!userMessage) {
             throw new Error('User message was unavailable before terminal persistence');
@@ -569,7 +608,10 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         // CRITICAL: Save response message BEFORE emitting final event.
         // This prevents race conditions where the client sends a follow-up message
         // before the response is saved to the database, causing orphaned parentMessageIds.
-        if (client.savedMessageIds && !client.savedMessageIds.has(messageId)) {
+        if (
+          req.finishGuestRequest ||
+          (client.savedMessageIds && !client.savedMessageIds.has(messageId))
+        ) {
           await saveMessage(
             reqCtx,
             { ...response, user: userId, unfinished: wasAbortedBeforeComplete },
@@ -646,7 +688,7 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         }
 
         if (shouldGenerateTitle) {
-          addTitle(req, {
+          const titleTask = addTitle(req, {
             text,
             response: { ...response },
             client,
@@ -659,6 +701,9 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
                 disposeClient(client);
               }
             });
+          if (req.finishGuestRequest) {
+            await titleTask;
+          }
         } else {
           if (client) {
             disposeClient(client);
@@ -674,7 +719,12 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
         } else {
           logger.error(`[ResumableAgentController] Generation error for ${streamId}:`, error);
           await GenerationJobManager.emitError(streamId, error.message || 'Generation failed');
-          GenerationJobManager.completeJob(streamId, error.message);
+          const terminal = GenerationJobManager.completeJob(
+            streamId,
+            error.message,
+            req.finishGuestRequest ? jobCreatedAt : undefined,
+          );
+          if (req.finishGuestRequest) await terminal;
         }
 
         await decrementPendingRequest(userId);
@@ -689,13 +739,26 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
     };
 
     // Start generation and handle any unhandled errors
-    startGeneration().catch(async (err) => {
+    const generation = startGeneration().catch(async (err) => {
       logger.error(
         `[ResumableAgentController] Unhandled error in background generation: ${err.message}`,
       );
-      GenerationJobManager.completeJob(streamId, err.message);
+      const terminal = GenerationJobManager.completeJob(
+        streamId,
+        err.message,
+        req.finishGuestRequest ? jobCreatedAt : undefined,
+      );
+      if (req.finishGuestRequest) await terminal;
       await decrementPendingRequest(userId);
     });
+    if (req.finishGuestRequest) {
+      req.guestBackgroundPending = true;
+      generation
+        .finally(() => req.finishGuestRequest())
+        .catch((error) => {
+          logger.error('[guest generation] Release failed:', error);
+        });
+    }
   } catch (error) {
     logger.error('[ResumableAgentController] Initialization error:', error);
     if (!res.headersSent) {
@@ -732,7 +795,13 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
       // JSON already sent, emit error to stream so client can receive it
       await GenerationJobManager.emitError(streamId, error.message || 'Failed to start generation');
     }
-    GenerationJobManager.completeJob(streamId, error.message);
+    if (req.finishGuestRequest) {
+      if (jobCreatedAt != null) {
+        await GenerationJobManager.completeJob(streamId, error.message, jobCreatedAt);
+      }
+    } else {
+      GenerationJobManager.completeJob(streamId, error.message);
+    }
     await decrementPendingRequest(userId);
     if (client) {
       disposeClient(client);
@@ -745,7 +814,16 @@ const ResumableAgentController = async (req, res, next, initializeClient, addTit
  * The legacy non-resumable path is kept below but no longer used by default.
  */
 const AgentController = async (req, res, next, initializeClient, addTitle) => {
-  return ResumableAgentController(req, res, next, initializeClient, addTitle);
+  if (req.finishGuestRequest) {
+    req.guestGenerationStarted = true;
+  }
+  try {
+    return await ResumableAgentController(req, res, next, initializeClient, addTitle);
+  } finally {
+    if (req.finishGuestRequest && !req.guestBackgroundPending) {
+      await req.finishGuestRequest();
+    }
+  }
 };
 
 /**

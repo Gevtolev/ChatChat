@@ -1,6 +1,6 @@
 /* eslint-disable i18next/no-literal-string */
 import React from 'react';
-import { render, waitFor } from '@testing-library/react';
+import { act, render, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import StartupLayout from '~/routes/Layouts/Startup';
 import { SESSION_KEY } from '~/utils';
@@ -111,4 +111,23 @@ describe('StartupLayout — redirect race condition', () => {
 
     expect(router.state.location.pathname).toBe('/login');
   });
+});
+
+it('preserves a redirect being claimed by AuthContext while authentication changes', async () => {
+  window.history.replaceState({}, '', '/login');
+  sessionStorage.setItem(SESSION_KEY, '/c/guest-trial');
+  const router = createMemoryRouter(
+    [
+      { path: '/login', element: <StartupLayout isAuthenticated={false} /> },
+      { path: '/c/new', element: <NewConversation /> },
+    ],
+    { initialEntries: ['/login'] },
+  );
+  render(<RouterProvider router={router} />);
+  await act(async () => {
+    sessionStorage.removeItem(SESSION_KEY);
+    router.routes[0].element = <StartupLayout isAuthenticated={true} />;
+    await router.revalidate();
+  });
+  expect(router.state.location.pathname).toBe('/login');
 });

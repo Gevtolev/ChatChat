@@ -1,6 +1,12 @@
 import { useRecoilValue } from 'recoil';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileSources, QueryKeys, DynamicQueryKeys, dataService } from 'librechat-data-provider';
+import {
+  FileSources,
+  QueryKeys,
+  SystemRoles,
+  DynamicQueryKeys,
+  dataService,
+} from 'librechat-data-provider';
 import type { QueryObserverResult, UseQueryOptions } from '@tanstack/react-query';
 import type t from 'librechat-data-provider';
 import { isEphemeralAgent } from '~/common';
@@ -11,12 +17,14 @@ export const useGetFiles = <TData = t.TFile[] | boolean>(
   config?: UseQueryOptions<t.TFile[], unknown, TData>,
 ): QueryObserverResult<TData, unknown> => {
   const queriesEnabled = useRecoilValue<boolean>(store.queriesEnabled);
+  const user = useRecoilValue(store.user);
   return useQuery<t.TFile[], unknown, TData>([QueryKeys.files], () => dataService.getFiles(), {
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     refetchOnMount: false,
     ...config,
-    enabled: (config?.enabled ?? true) === true && queriesEnabled,
+    enabled:
+      (config?.enabled ?? true) === true && queriesEnabled && user?.role !== SystemRoles.GUEST,
   });
 };
 
@@ -41,6 +49,7 @@ export const useGetAgentFiles = <TData = t.TFile[]>(
 export const useGetFileConfig = <TData = t.FileConfig>(
   config?: UseQueryOptions<t.FileConfig, unknown, TData>,
 ): QueryObserverResult<TData, unknown> => {
+  const user = useRecoilValue(store.user);
   return useQuery<t.FileConfig, unknown, TData>(
     [QueryKeys.fileConfig],
     () => dataService.getFileConfig(),
@@ -49,6 +58,7 @@ export const useGetFileConfig = <TData = t.FileConfig>(
       refetchOnReconnect: false,
       refetchOnMount: false,
       ...config,
+      enabled: (config?.enabled ?? true) && user?.role !== SystemRoles.GUEST,
     },
   );
 };

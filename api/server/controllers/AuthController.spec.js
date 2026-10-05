@@ -46,6 +46,7 @@ describe('refreshController – LibreChat path', () => {
       status: jest.fn().mockReturnThis(),
       send: jest.fn().mockReturnThis(),
       redirect: jest.fn(),
+      clearCookie: jest.fn(),
     };
   });
 
@@ -70,6 +71,18 @@ describe('refreshController – LibreChat path', () => {
 
     expect(res.status).toHaveBeenCalledWith(200);
     expect(res.send).toHaveBeenCalledWith('Refresh token not provided');
+  });
+
+  it('refuses an expired visitor session without resetting its identity', async () => {
+    getUserById.mockResolvedValue({
+      _id: 'local-user-id',
+      provider: 'anonymous',
+      guestExpiresAt: new Date(0),
+    });
+    await refreshController(req, res);
+    expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.clearCookie).not.toHaveBeenCalled();
+    expect(setAuthTokens).not.toHaveBeenCalled();
   });
 
   it('sanitizes user documents before returning local refresh responses', async () => {

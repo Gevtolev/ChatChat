@@ -1,9 +1,12 @@
 import { useMemo, useCallback } from 'react';
-import { EModelEndpoint } from 'librechat-data-provider';
+import { useRecoilValue } from 'recoil';
+import { EModelEndpoint, SystemRoles } from 'librechat-data-provider';
 import { useUserKeyQuery, useUpdateUserKeysMutation } from 'librechat-data-provider/react-query';
 import { useGetEndpointsQuery } from '~/data-provider';
+import store from '~/store';
 
 const useUserKey = (endpoint: string) => {
+  const user = useRecoilValue(store.user);
   const { data: endpointsConfig } = useGetEndpointsQuery();
   const config = endpointsConfig?.[endpoint ?? ''];
 
@@ -15,7 +18,9 @@ const useUserKey = (endpoint: string) => {
   }
 
   const updateKey = useUpdateUserKeysMutation();
-  const checkUserKey = useUserKeyQuery(keyName);
+  const checkUserKey = useUserKeyQuery(keyName, {
+    enabled: !!user && user.role !== SystemRoles.GUEST,
+  });
 
   const getExpiry = useCallback(() => {
     if (checkUserKey.data) {

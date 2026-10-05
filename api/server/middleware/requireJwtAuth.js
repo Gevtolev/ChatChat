@@ -1,8 +1,17 @@
 const passport = require('passport');
 const {
   tenantContextMiddleware,
+  guestAccessMiddleware,
+  createGuestRequestMiddleware,
   maybeRefreshCloudFrontAuthCookiesMiddleware,
 } = require('@librechat/api');
+const { logger } = require('@librechat/data-schemas');
+const db = require('~/models');
+const acquireGuestRequest = createGuestRequestMiddleware({
+  acquireGuestRequest: db.acquireGuestRequest,
+  releaseGuestRequest: db.releaseGuestRequest,
+  logger,
+});
 
 const refreshCloudFrontCookies =
   maybeRefreshCloudFrontAuthCookiesMiddleware ?? ((_req, _res, next) => next());
@@ -30,7 +39,9 @@ const requireJwtAuth = (req, res, next) => {
       if (tenantErr) {
         return next(tenantErr);
       }
-      refreshCloudFrontCookies(req, res, next);
+      guestAccessMiddleware(req, res, () =>
+        acquireGuestRequest(req, res, () => refreshCloudFrontCookies(req, res, next)),
+      );
     });
   })(req, res, next);
 };

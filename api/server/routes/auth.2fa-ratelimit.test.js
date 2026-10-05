@@ -1,6 +1,10 @@
 const express = require('express');
 const request = require('supertest');
 
+jest.mock('~/server/controllers/auth/AnonymousController', () => ({
+  anonymousController: (_req, res) => res.sendStatus(200),
+}));
+
 const mockSetTwoFactorTempUser = jest.fn((req, res, next) => next());
 const mockTwoFactorTempLimiter = jest.fn((req, res, next) => next());
 const mockCheckBan = jest.fn((req, res, next) => next());

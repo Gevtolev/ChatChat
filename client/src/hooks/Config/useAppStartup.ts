@@ -7,6 +7,7 @@ import {
   LocalStorageKeys,
   PermissionTypes,
   Permissions,
+  SystemRoles,
 } from 'librechat-data-provider';
 import type { TStartupConfig, TUser } from 'librechat-data-provider';
 import { useMCPToolsQuery, useMCPServersQuery } from '~/data-provider';
@@ -28,7 +29,7 @@ export default function useAppStartup({
     permission: Permissions.USE,
   });
 
-  useSpeechSettingsInit(!!user);
+  useSpeechSettingsInit(!!user && user.role !== SystemRoles.GUEST);
   const { data: loadedServers, isLoading: serversLoading } = useMCPServersQuery({
     enabled: canUseMcp,
   });

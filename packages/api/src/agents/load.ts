@@ -4,6 +4,7 @@ import {
   Tools,
   Constants,
   isAgentsEndpoint,
+  SystemRoles,
   isEphemeralAgentId,
   encodeEphemeralAgentId,
 } from 'librechat-data-provider';
@@ -28,7 +29,7 @@ export interface LoadAgentDeps {
 
 export interface LoadAgentParams {
   req: {
-    user?: { id?: string };
+    user?: { id?: string; role?: string; provider?: string };
     config?: AppConfig;
     body?: {
       promptPrefix?: string;
@@ -55,6 +56,24 @@ export async function loadEphemeralAgent(
     modelSpec = modelSpecs?.list?.find((s) => s.name === spec) ?? null;
   }
   const ephemeralAgent: TEphemeralAgent | undefined = req.body?.ephemeralAgent;
+  if (
+    (req.user?.role === SystemRoles.GUEST || req.user?.provider === 'anonymous') &&
+    (ephemeralAgent?.execute_code === true ||
+      ephemeralAgent?.file_search === true ||
+      ephemeralAgent?.web_search === true ||
+      ephemeralAgent?.memory === true ||
+      ephemeralAgent?.skills === true ||
+      !!ephemeralAgent?.artifacts ||
+      (ephemeralAgent?.mcp?.length ?? 0) > 0 ||
+      modelSpec?.executeCode === true ||
+      modelSpec?.fileSearch === true ||
+      modelSpec?.webSearch === true ||
+      modelSpec?.memory === true ||
+      !!modelSpec?.artifacts ||
+      (modelSpec?.mcpServers?.length ?? 0) > 0)
+  ) {
+    throw new Error(JSON.stringify({ code: 'feature_not_available', feature: 'tools' }));
+  }
   const mcpServers = new Set<string>(ephemeralAgent?.mcp);
   const userId = req.user?.id ?? '';
   if (modelSpec?.mcpServers) {

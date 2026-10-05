@@ -4,6 +4,7 @@ import { createRoleMethods, RoleConflictError } from './role';
 import type { RoleMethods, RoleDeps } from './role';
 import { createUserMethods, DEFAULT_SESSION_EXPIRY, type UserMethods } from './user';
 import { createKeyMethods, type KeyMethods } from './key';
+import { createGuestMethods, type GuestMethods } from './guest';
 import { createFileMethods, type FileMethods } from './file';
 /* Memories */
 import { createMemoryMethods, type MemoryMethods } from './memory';
@@ -87,6 +88,7 @@ export type { TokenRate, CacheRate } from './chatchat';
 export { permissionBitSupersets };
 
 export type AllMethods = UserMethods &
+  GuestMethods &
   SessionMethods &
   TokenMethods &
   RoleMethods &
@@ -217,6 +219,7 @@ export function createMethods(
 
   return {
     ...createUserMethods(mongoose),
+    ...createGuestMethods(mongoose),
     ...createSessionMethods(mongoose),
     ...createTokenMethods(mongoose),
     ...roleMethods,
@@ -265,6 +268,7 @@ export function createMethods(
 
 export type {
   UserMethods,
+  GuestMethods,
   SessionMethods,
   TokenMethods,
   RoleMethods,

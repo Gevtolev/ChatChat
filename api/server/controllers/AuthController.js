@@ -79,8 +79,15 @@ const refreshController = async (req, res) => {
   try {
     const payload = jwt.verify(refreshToken, process.env.JWT_REFRESH_SECRET);
     const user = await getUserById(payload.id, AUTH_REFRESH_USER_PROJECTION);
-    if (!user) {
-      return res.status(401).redirect('/login');
+    if (
+      !user ||
+      (user.provider === 'anonymous' &&
+        (!user.guestExpiresAt ||
+          new Date(user.guestExpiresAt) <= new Date() ||
+          user.guestClaimedBy ||
+          user.guestCleanupStartedAt))
+    ) {
+      return res.status(403).send('Session no longer available');
     }
 
     const userId = payload.id;

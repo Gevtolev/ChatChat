@@ -33,6 +33,11 @@ jest.mock('passport', () => ({
   }),
 }));
 
+jest.mock('~/models', () => ({
+  acquireGuestRequest: jest.fn(),
+  releaseGuestRequest: jest.fn(),
+}));
+
 jest.mock('@librechat/data-schemas', () => {
   const { AsyncLocalStorage } = require('async_hooks');
   const tenantStorage = new AsyncLocalStorage();
@@ -62,6 +67,8 @@ jest.mock('@librechat/api', () => {
     normalizeContextValue(req.headers?.['x-request-id']) ??
     normalizeContextValue(req.headers?.['x-correlation-id']);
   return {
+    guestAccessMiddleware: (_req, _res, next) => next(),
+    createGuestRequestMiddleware: () => (_req, _res, next) => next(),
     maybeRefreshCloudFrontAuthCookiesMiddleware: jest.fn((req, res, next) => next()),
     tenantContextMiddleware: (req, res, next) => {
       const context = {

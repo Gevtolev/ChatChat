@@ -16,6 +16,8 @@ const {
 const { verify2FAWithTempToken } = require('~/server/controllers/auth/TwoFactorAuthController');
 const { logoutController } = require('~/server/controllers/auth/LogoutController');
 const { loginController } = require('~/server/controllers/auth/LoginController');
+const { anonymousController } = require('~/server/controllers/auth/AnonymousController');
+const optionalJwtAuth = require('~/server/middleware/optionalJwtAuth');
 const { findBalanceByUser, upsertBalanceFields } = require('~/models');
 const { getAppConfig } = require('~/server/services/Config');
 const middleware = require('~/server/middleware');
@@ -49,6 +51,14 @@ router.post(
   loginController,
 );
 router.post('/refresh', refreshController);
+router.post(
+  '/anonymous',
+  middleware.requireSameOrigin,
+  optionalJwtAuth,
+  middleware.registerLimiter,
+  middleware.checkBan,
+  anonymousController,
+);
 router.post('/cloudfront/refresh', middleware.requireJwtAuth, (req, res) => {
   const result = getCloudFrontAuthCookieRefreshResult(req, res);
   if (!result.enabled) {

@@ -36,16 +36,22 @@ jest.mock('~/hooks/useNewConvo', () => ({
  * `useArchiveConvoMutation`), so the dispatcher under test still runs for
  * real — only its data dependencies are stubbed.
  */
+let mockUserRole = 'USER';
+const mockAssistantsMap = jest.fn((_options: object) => ({}));
+const mockAgentsMap = jest.fn((_options: object) => undefined);
+const mockFileMap = jest.fn((_options: object) => ({}));
+const mockSearchEnabled = jest.fn();
+
 jest.mock('~/hooks', () => ({
   useAuthContext: () => ({
-    user: { id: 'user-1', role: 'USER' },
+    user: { id: 'user-1', role: mockUserRole },
     isAuthenticated: true,
     logout: jest.fn(),
   }),
-  useAssistantsMap: () => ({}),
-  useAgentsMap: () => ({}),
-  useFileMap: () => ({}),
-  useSearchEnabled: () => undefined,
+  useAssistantsMap: (options: object) => mockAssistantsMap(options),
+  useAgentsMap: (options: object) => mockAgentsMap(options),
+  useFileMap: (options: object) => mockFileMap(options),
+  useSearchEnabled: (enabled: boolean) => mockSearchEnabled(enabled),
   useLocalize: () => (key: string) => key,
   useHasAccess: () => false,
   useNewConvo: () => ({ newConversation: jest.fn() }),
@@ -101,6 +107,7 @@ function renderRoot(route = '/', initialize?: (snapshot: MutableSnapshot) => voi
         children: [
           { index: true, element: <ChatArea /> },
           { path: 'c/:conversationId', element: <ChatArea /> },
+          { path: 'projects', element: <div data-testid="project-page" /> },
         ],
       },
     ],
@@ -131,6 +138,8 @@ function dispatchOn(target: EventTarget, init: KeyboardEventInit): KeyboardEvent
 
 beforeEach(() => {
   window.localStorage.clear();
+  mockUserRole = 'USER';
+  jest.clearAllMocks();
 });
 
 afterEach(() => {
@@ -237,4 +246,28 @@ describe('Root — keyboard delete dialog', () => {
 
     expect(screen.queryByText('com_ui_delete_conversation')).not.toBeInTheDocument();
   });
+});
+
+describe('Root — guest chat shell', () => {
+  it('shows chat and login while avoiding account-only data', () => {
+    mockUserRole = 'GUEST';
+    renderRoot('/c/convo-1');
+    expect(screen.getByTestId('composer')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'com_auth_login' })).toHaveAttribute('href', '/login');
+    expect(screen.getByRole('link', { name: 'com_auth_login' })).toHaveClass(
+      'text-surface-primary',
+    );
+    expect(screen.queryByTestId('unified-sidebar')).not.toBeInTheDocument();
+    expect(mockAssistantsMap).toHaveBeenLastCalledWith({ isAuthenticated: false });
+    expect(mockAgentsMap).toHaveBeenLastCalledWith({ isAuthenticated: false });
+    expect(mockFileMap).toHaveBeenLastCalledWith({ isAuthenticated: false });
+    expect(mockSearchEnabled).toHaveBeenLastCalledWith(false);
+  });
+});
+
+it('redirects a guest from an account-only page to basic chat', async () => {
+  mockUserRole = 'GUEST';
+  renderRoot('/projects');
+  expect(screen.queryByTestId('project-page')).not.toBeInTheDocument();
+  expect(await screen.findByTestId('composer')).toBeInTheDocument();
 });

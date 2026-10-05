@@ -1,11 +1,14 @@
-import { dataService, QueryKeys } from 'librechat-data-provider';
+import { useRecoilValue } from 'recoil';
+import { dataService, QueryKeys, SystemRoles } from 'librechat-data-provider';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { UseQueryOptions } from '@tanstack/react-query';
+import store from '~/store';
 import type { FavoritesState } from '~/store/favorites';
 
 export const useGetFavoritesQuery = (
   config?: Omit<UseQueryOptions<FavoritesState, Error>, 'queryKey' | 'queryFn'>,
 ) => {
+  const user = useRecoilValue(store.user);
   return useQuery<FavoritesState, Error>(
     [QueryKeys.favorites],
     () => dataService.getFavorites() as Promise<FavoritesState>,
@@ -14,6 +17,7 @@ export const useGetFavoritesQuery = (
       refetchOnReconnect: false,
       refetchOnMount: false,
       ...config,
+      enabled: user?.role !== SystemRoles.GUEST && config?.enabled !== false,
     },
   );
 };

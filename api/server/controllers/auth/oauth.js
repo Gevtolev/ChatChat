@@ -7,6 +7,7 @@ const {
   generateAdminExchangeCode,
 } = require('@librechat/api');
 const { setAuthTokens } = require('~/server/services/AuthService');
+const { claimGuestSession } = require('~/server/services/guestSession');
 const getLogStores = require('~/cache/getLogStores');
 const { checkBan } = require('~/server/middleware');
 const { generateToken } = require('~/models');
@@ -65,6 +66,7 @@ function createOAuthHandler(redirectUri = domains.client) {
       }
 
       /** Standard OAuth flow - set cookies and redirect */
+      await claimGuestSession(req, req.user._id);
       await setAuthTokens(req.user._id, res, null, req);
 
       res.redirect(redirectUri);

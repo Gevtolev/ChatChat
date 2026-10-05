@@ -31,6 +31,8 @@ export enum SystemRoles {
    * The default user role
    */
   USER = 'USER',
+  /** Temporary visitor restricted to basic chat. */
+  GUEST = 'GUEST',
 }
 
 export const roleSchema = z.object({
@@ -114,6 +116,10 @@ const defaultRolesSchema = z.object({
   }),
   [SystemRoles.USER]: roleSchema.extend({
     name: z.literal(SystemRoles.USER),
+    permissions: permissionsSchema,
+  }),
+  [SystemRoles.GUEST]: roleSchema.extend({
+    name: z.literal(SystemRoles.GUEST),
     permissions: permissionsSchema,
   }),
 });
@@ -250,5 +256,19 @@ export const roleDefaults = defaultRolesSchema.parse({
         [Permissions.SHARE_PUBLIC]: false,
       },
     },
+  },
+  [SystemRoles.GUEST]: {
+    name: SystemRoles.GUEST,
+    permissions: Object.fromEntries(
+      Object.entries(permissionsSchema.shape).map(([type, schema]) => [
+        type,
+        Object.fromEntries(
+          Object.keys(schema.shape).map((permission) => [
+            permission,
+            type === PermissionTypes.AGENTS && permission === Permissions.USE,
+          ]),
+        ),
+      ]),
+    ),
   },
 });

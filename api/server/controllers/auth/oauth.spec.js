@@ -8,6 +8,7 @@ const mockGetLogStores = jest.fn();
 const mockCheckBan = jest.fn();
 const mockGenerateToken = jest.fn();
 const mockLogger = { info: jest.fn(), error: jest.fn() };
+const mockClaimGuestSession = jest.fn().mockResolvedValue(false);
 
 jest.mock('librechat-data-provider', () => ({
   CacheKeys: { ADMIN_OAUTH_EXCHANGE: 'admin-oauth-exchange' },
@@ -26,6 +27,10 @@ jest.mock('@librechat/api', () => ({
 }));
 
 jest.mock('~/server/services/PermissionService', () => ({}));
+
+jest.mock('~/server/services/guestSession', () => ({
+  claimGuestSession: (...args) => mockClaimGuestSession(...args),
+}));
 
 jest.mock('~/server/services/AuthService', () => ({
   setAuthTokens: (...args) => mockSetAuthTokens(...args),
@@ -143,6 +148,29 @@ describe('createOAuthHandler', () => {
     );
     expect(mockSetOpenIDAuthTokens).not.toHaveBeenCalled();
     expect(mockSetAuthTokens).not.toHaveBeenCalled();
+    expect(next).not.toHaveBeenCalled();
+  });
+
+  it('migrates the restored guest session before standard OAuth replaces authentication cookies', async () => {
+    mockIsAdminPanelRedirect.mockReturnValue(false);
+    const sequence = [];
+    mockClaimGuestSession.mockImplementation(async (req, targetId) => {
+      expect(req.headers.cookie).toContain('refreshToken=restored-original-guest-token');
+      expect(targetId).toBe('user-123');
+      sequence.push('migrated');
+      return true;
+    });
+    mockSetAuthTokens.mockImplementation(async () => {
+      sequence.push('authenticated');
+    });
+    const req = buildReq({ headers: { cookie: 'refreshToken=restored-original-guest-token' } });
+    const res = buildRes();
+    const next = jest.fn();
+
+    await createOAuthHandler('http://localhost:3080')(req, res, next);
+
+    expect(sequence).toEqual(['migrated', 'authenticated']);
+    expect(res.redirect).toHaveBeenCalledWith('http://localhost:3080');
     expect(next).not.toHaveBeenCalled();
   });
 });

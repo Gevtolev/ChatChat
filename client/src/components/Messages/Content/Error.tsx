@@ -1,9 +1,12 @@
 // file deepcode ignore HardcodedNonCryptoSecret: No hardcoded secrets
-import { ViolationTypes, ErrorTypes, alternateName } from 'librechat-data-provider';
+import { useEffect } from 'react';
+import { useSetRecoilState } from 'recoil';
+import { ViolationTypes, ErrorTypes, SystemRoles, alternateName } from 'librechat-data-provider';
 import type { LocalizeFunction } from '~/common';
 import { formatJSON, extractJson, isJson } from '~/utils/json';
 import { useLocalize, useAuthContext } from '~/hooks';
 import CodeBlock from './CodeBlock';
+import store from '~/store';
 
 const localizedErrorPrefix = 'com_error';
 
@@ -181,7 +184,16 @@ const errorMessages = {
 const Error = ({ text }: { text: string }) => {
   const localize = useLocalize();
   const { user } = useAuthContext();
+  const setGuestUpgradeModalOpen = useSetRecoilState(store.guestUpgradeModalOpen);
   const jsonString = extractJson(text);
+  const json = isJson(jsonString) ? JSON.parse(jsonString) : null;
+  const isGuestQuota =
+    user?.role === SystemRoles.GUEST && (json?.code || json?.type) === 'upgrade_required_quota';
+  useEffect(() => {
+    if (isGuestQuota) {
+      setGuestUpgradeModalOpen(true);
+    }
+  }, [isGuestQuota, setGuestUpgradeModalOpen]);
   const errorMessage = text.length > 512 && !jsonString ? text.slice(0, 512) + '...' : text;
   const defaultResponse = `Something went wrong. Here's the specific error message we encountered: ${errorMessage}`;
 
@@ -189,7 +201,9 @@ const Error = ({ text }: { text: string }) => {
     return defaultResponse;
   }
 
-  const json = JSON.parse(jsonString);
+  if (isGuestQuota) {
+    return localize('com_error_guest_quota');
+  }
   const errorKey = json.code || json.type;
   const keyExists = errorKey && errorMessages[errorKey];
 
